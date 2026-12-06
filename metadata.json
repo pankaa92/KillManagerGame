@@ -1,0 +1,6 @@
+{
+  "name": "KILL YOUR MANAGER",
+  "description": "A 3D third-person open-world action-comedy game where you outsmart and expose a corrupt office manager through stealth, pranks, and city exploration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
