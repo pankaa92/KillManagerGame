@@ -29,7 +29,7 @@ import {
   createCharacterRig,
   updateCharacterAnimation,
 } from './characters';
-import { BuiltWorld, FLOOR_HEIGHTS, buildGameWorld } from './world';
+import { AABB, BuiltWorld, FLOOR_HEIGHTS, buildGameWorld } from './world';
 import { VehicleObject } from './vehicles';
 import {
   FloorNavMesh,
@@ -122,6 +122,9 @@ export class GameEngine {
 
   private mats!: MaterialLibrary;
   private world!: BuiltWorld;
+  private collidersByFloor = new Map<number, AABB[]>();
+  private globalColliders: AABB[] = [];
+  private lastLitFloor = -999;
   private sound = new SoundEngine();
 
   private sunLight!: THREE.DirectionalLight;
@@ -321,7 +324,7 @@ export class GameEngine {
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.92;
@@ -349,10 +352,10 @@ export class GameEngine {
     this.sunLight = new THREE.DirectionalLight(0x9ec5e8, 0.85);
     this.sunLight.position.set(42, 115, 36);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 220;
-    const d = 55;
+    const d = 52;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -369,6 +372,9 @@ export class GameEngine {
 
     this.mats = createMaterialLibrary(this.renderer, this.isSoftwareGl);
     this.world = buildGameWorld(this.scene, this.mats, this.isSoftwareGl);
+    this.indexCollidersByFloor();
+    this.world.setActiveFloorLight(this.playerFloor);
+    this.lastLitFloor = this.playerFloor;
     this.navMesh = new FloorNavMesh(this.world.colliders);
 
     this.spawnPlayerRig();
@@ -378,12 +384,34 @@ export class GameEngine {
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.18, 0.4, 1.25);
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+        0.18,
+        0.4,
+        1.25,
+      );
       this.composer.addPass(this.bloomPass);
       this.renderer.compile(this.scene, this.camera);
     }
 
     this.applyTimeAndWeatherVisuals();
+  }
+
+  private indexCollidersByFloor(): void {
+    this.collidersByFloor.clear();
+    this.globalColliders = [];
+    for (const c of this.world.colliders) {
+      if (c.floor === -1) {
+        this.globalColliders.push(c);
+      } else {
+        let bucket = this.collidersByFloor.get(c.floor);
+        if (!bucket) {
+          bucket = [];
+          this.collidersByFloor.set(c.floor, bucket);
+        }
+        bucket.push(c);
+      }
+    }
   }
 
   private spawnPlayerRig(): void {
@@ -900,6 +928,9 @@ export class GameEngine {
     if (this.composer) {
       this.composer.setSize(w, h);
     }
+    if (this.bloomPass) {
+      this.bloomPass.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+    }
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -1154,9 +1185,7 @@ export class GameEngine {
     this.triggeredFloorWaves.clear();
     this.lastWaveEntranceId = undefined;
     this.world.combatEntrances.forEach((ent) => {
-      const m = ent.beaconMesh.material as THREE.MeshStandardMaterial;
-      m.emissive.set('#f59e0b');
-      m.emissiveIntensity = 0.12;
+      ent.beaconMesh.material = this.world.idleBeaconMat;
     });
 
     // Remove dynamic wave enemies & reset static Enemies
@@ -1528,9 +1557,9 @@ export class GameEngine {
     if (partial.graphicsQuality && !this.isSoftwareGl) {
       const ratio =
         partial.graphicsQuality === 'ultra'
-          ? Math.min(window.devicePixelRatio, 2)
+          ? Math.min(window.devicePixelRatio, 1.5)
           : partial.graphicsQuality === 'high'
-            ? 1.25
+            ? 1.2
             : 1.0;
       this.renderer.setPixelRatio(ratio);
       this.renderer.shadowMap.enabled = partial.graphicsQuality !== 'balanced';
@@ -2147,7 +2176,12 @@ export class GameEngine {
       });
     }
 
-    if (this.composer && !this.isSoftwareGl) {
+    if (this.playerFloor !== this.lastLitFloor) {
+      this.lastLitFloor = this.playerFloor;
+      this.world.setActiveFloorLight(this.playerFloor);
+    }
+
+    if (this.composer && !this.isSoftwareGl && this.settings.graphicsQuality !== 'balanced') {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -2511,9 +2545,8 @@ export class GameEngine {
   }
 
   private collidesAt(x: number, z: number, floor: number, radius: number): boolean {
-    for (const c of this.world.colliders) {
+    for (const c of this.globalColliders) {
       if (c.disabled) continue;
-      if (c.floor !== -1 && c.floor !== floor) continue;
       if (
         x + radius > c.minX &&
         x - radius < c.maxX &&
@@ -2521,6 +2554,20 @@ export class GameEngine {
         z - radius < c.maxZ
       ) {
         return true;
+      }
+    }
+    const floorBucket = this.collidersByFloor.get(floor);
+    if (floorBucket) {
+      for (const c of floorBucket) {
+        if (c.disabled) continue;
+        if (
+          x + radius > c.minX &&
+          x - radius < c.maxX &&
+          z + radius > c.minZ &&
+          z - radius < c.maxZ
+        ) {
+          return true;
+        }
       }
     }
     return false;
@@ -2692,9 +2739,9 @@ export class GameEngine {
     // Pulse warning doorway beacon during 1.2s warning cue
     this.waveState.warningTimer -= dt;
     if (cand.entrance) {
-      const mat = cand.entrance.beaconMesh.material as THREE.MeshStandardMaterial;
-      mat.emissive.set('#ef4444');
-      mat.emissiveIntensity = 1.6 + Math.sin(this.waveState.warningTimer * 24) * 1.1;
+      cand.entrance.beaconMesh.material = this.world.activeBeaconMat;
+      this.world.activeBeaconMat.emissiveIntensity =
+        1.6 + Math.sin(this.waveState.warningTimer * 24) * 1.1;
     }
 
     if (this.waveState.warningTimer <= 0) {
@@ -2707,9 +2754,7 @@ export class GameEngine {
         ((cand.entryPos.z - this.playerPos.z) / (dist || 1)) * camFwdZ;
 
       if (cand.entrance) {
-        const mat = cand.entrance.beaconMesh.material as THREE.MeshStandardMaterial;
-        mat.emissive.set('#f59e0b');
-        mat.emissiveIntensity = 0.12;
+        cand.entrance.beaconMesh.material = this.world.idleBeaconMat;
       }
 
       if (dist < 6.0 || dot < 0.2) {
@@ -2805,25 +2850,10 @@ export class GameEngine {
       }
 
       if (en.floor !== this.playerFloor || this.elevatorRide) {
-        // Patrol quietly on non-active floors
-        if (en.waypoints.length > 1) {
-          const wp = en.waypoints[en.wpIndex];
-          const dx = wp.x - en.position.x;
-          const dz = wp.z - en.position.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist < 0.4) {
-            en.wpIndex = (en.wpIndex + 1) % en.waypoints.length;
-          } else {
-            en.position.x += (dx / dist) * en.speed * 0.6 * dt;
-            en.position.z += (dz / dist) * en.speed * 0.6 * dt;
-            en.yaw = Math.atan2(dx, dz);
-            en.rig.root.position.copy(en.position);
-            en.rig.root.rotation.y = en.yaw;
-          }
-        }
-        updateCharacterAnimation(en.rig, 'walk', dt);
+        en.rig.root.visible = Boolean(this.elevatorRide) && Math.abs(en.floor - this.playerFloor) <= 2;
         continue;
       }
+      en.rig.root.visible = true;
 
       if (en.hitReactTimer > 0) {
         en.hitReactTimer -= dt;
@@ -3021,7 +3051,7 @@ export class GameEngine {
         en.rig.visionCone.visible = !en.alerted;
       }
       if (en.rig.alertRing) {
-        (en.rig.alertRing.material as THREE.MeshBasicMaterial).opacity = en.alerted ? 0.65 : 0;
+        en.rig.alertRing.visible = en.alerted;
       }
     }
 
@@ -3638,7 +3668,11 @@ export class GameEngine {
 
     this.baseSunIntensity = this.sunLight.intensity;
     this.baseHemiIntensity = this.hemiLight.intensity;
-    this.scene.background = _skyA.clone();
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(_skyA);
+    } else {
+      this.scene.background = _skyA.clone();
+    }
     (this.scene.fog as THREE.FogExp2).color.copy(_skyA);
     (this.scene.fog as THREE.FogExp2).density = weather === 'rain' ? 0.01 : 0.0065;
   }

@@ -53,15 +53,18 @@ export function createMaterialLibrary(
   const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), isSoftwareGl ? 2 : 8);
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Asphalt Road Texture (aggregate noise + subtle tire sheen)
-  const [asphaltC, asphaltCtx] = makeCanvas(512, 512);
-  asphaltCtx.fillStyle = '#1e2128';
-  asphaltCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 16000; i++) {
-    const v = 22 + Math.floor(Math.random() * 28);
-    asphaltCtx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    asphaltCtx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  // 1. Asphalt Road Texture (fast ImageData aggregate noise + subtle tire sheen)
+  const [asphaltC, asphaltCtx] = makeCanvas(256, 256);
+  const asphaltImg = asphaltCtx.createImageData(256, 256);
+  const aData = asphaltImg.data;
+  for (let i = 0; i < aData.length; i += 4) {
+    const v = 24 + ((Math.random() * 24) | 0);
+    aData[i] = v;
+    aData[i + 1] = v + 2;
+    aData[i + 2] = v + 5;
+    aData[i + 3] = 255;
   }
+  asphaltCtx.putImageData(asphaltImg, 0, 0);
   const asphaltTex = finalizeAlbedo(asphaltC, maxAniso, 16, 16);
   disposables.push(asphaltTex);
 
@@ -72,15 +75,15 @@ export function createMaterialLibrary(
   });
 
   // 2. Sidewalk Paver Texture
-  const [paverC, paverCtx] = makeCanvas(512, 512);
+  const [paverC, paverCtx] = makeCanvas(256, 256);
   paverCtx.fillStyle = '#9aa0a8';
-  paverCtx.fillRect(0, 0, 512, 512);
-  const tile = 64;
-  for (let y = 0; y < 512; y += tile) {
-    for (let x = 0; x < 512; x += tile) {
-      const shade = 142 + Math.floor(Math.random() * 18);
+  paverCtx.fillRect(0, 0, 256, 256);
+  const tile = 32;
+  for (let y = 0; y < 256; y += tile) {
+    for (let x = 0; x < 256; x += tile) {
+      const shade = 142 + ((Math.random() * 18) | 0);
       paverCtx.fillStyle = `rgb(${shade},${shade + 2},${shade + 5})`;
-      paverCtx.fillRect(x + 2, y + 2, tile - 4, tile - 4);
+      paverCtx.fillRect(x + 1, y + 1, tile - 2, tile - 2);
     }
   }
   const paverTex = finalizeAlbedo(paverC, maxAniso, 12, 12);
@@ -92,36 +95,36 @@ export function createMaterialLibrary(
   });
 
   // 3. Lobby Charcoal-Slate Architectural Terrazzo Floor (high contrast, zero glare)
-  const [marbleC, marbleCtx] = makeCanvas(512, 512);
+  const [marbleC, marbleCtx] = makeCanvas(256, 256);
   marbleCtx.fillStyle = '#3d4452';
-  marbleCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 24; i++) {
+  marbleCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 16; i++) {
     marbleCtx.strokeStyle =
       i % 3 === 0
         ? `rgba(212, 168, 83, ${0.14 + Math.random() * 0.12})`
         : `rgba(148, 163, 184, ${0.1 + Math.random() * 0.12})`;
-    marbleCtx.lineWidth = 1 + Math.random() * 2;
+    marbleCtx.lineWidth = 1 + Math.random() * 1.5;
     marbleCtx.beginPath();
-    let mx = Math.random() * 512;
-    let my = Math.random() * 512;
+    let mx = Math.random() * 256;
+    let my = Math.random() * 256;
     marbleCtx.moveTo(mx, my);
-    for (let s = 0; s < 6; s++) {
-      mx += (Math.random() - 0.3) * 90;
-      my += (Math.random() - 0.5) * 80;
+    for (let s = 0; s < 5; s++) {
+      mx += (Math.random() - 0.3) * 52;
+      my += (Math.random() - 0.5) * 46;
       marbleCtx.lineTo(mx, my);
     }
     marbleCtx.stroke();
   }
   marbleCtx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
-  marbleCtx.lineWidth = 2;
-  for (let g = 0; g <= 512; g += 128) {
+  marbleCtx.lineWidth = 1.5;
+  for (let g = 0; g <= 256; g += 64) {
     marbleCtx.beginPath();
     marbleCtx.moveTo(g, 0);
-    marbleCtx.lineTo(g, 512);
+    marbleCtx.lineTo(g, 256);
     marbleCtx.stroke();
     marbleCtx.beginPath();
     marbleCtx.moveTo(0, g);
-    marbleCtx.lineTo(512, g);
+    marbleCtx.lineTo(256, g);
     marbleCtx.stroke();
   }
   const marbleTex = finalizeAlbedo(marbleC, maxAniso, 4, 4);
@@ -132,21 +135,26 @@ export function createMaterialLibrary(
     metalness: 0.08,
   });
 
-  // 4. 2nd Floor Woven Office Carpet Tiles
-  const [carpetC, carpetCtx] = makeCanvas(512, 512);
-  carpetCtx.fillStyle = '#263040';
-  carpetCtx.fillRect(0, 0, 512, 512);
-  for (let y = 0; y < 512; y += 64) {
-    for (let x = 0; x < 512; x += 64) {
-      const alt = ((x + y) / 64) % 2 === 0;
-      carpetCtx.fillStyle = alt ? '#2a3547' : '#222b3b';
-      carpetCtx.fillRect(x + 1, y + 1, 62, 62);
+  // 4. Woven Office Carpet Tiles (fast ImageData weave)
+  const [carpetC, carpetCtx] = makeCanvas(256, 256);
+  const carpetImg = carpetCtx.createImageData(256, 256);
+  const cData = carpetImg.data;
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const alt = (((x >> 5) + (y >> 5)) & 1) === 0;
+      const border = (x & 31) === 0 || (y & 31) === 0;
+      const noise = ((Math.random() * 8) | 0) - 4;
+      const idx = (y * 256 + x) * 4;
+      const baseR = border ? 32 : alt ? 42 : 34;
+      const baseG = border ? 40 : alt ? 53 : 43;
+      const baseB = border ? 54 : alt ? 71 : 59;
+      cData[idx] = baseR + noise;
+      cData[idx + 1] = baseG + noise;
+      cData[idx + 2] = baseB + noise;
+      cData[idx + 3] = 255;
     }
   }
-  for (let i = 0; i < 8000; i++) {
-    carpetCtx.fillStyle = 'rgba(255,255,255,0.025)';
-    carpetCtx.fillRect(Math.random() * 512, Math.random() * 512, 2, 1);
-  }
+  carpetCtx.putImageData(carpetImg, 0, 0);
   const carpetTex = finalizeAlbedo(carpetC, maxAniso, 6, 6);
   disposables.push(carpetTex);
   const officeCarpet = new THREE.MeshStandardMaterial({
@@ -155,16 +163,16 @@ export function createMaterialLibrary(
     metalness: 0.02,
   });
 
-  // 5. 3rd Floor Executive Walnut Parquet
-  const [walnutC, walnutCtx] = makeCanvas(512, 512);
+  // 5. Executive Walnut Parquet
+  const [walnutC, walnutCtx] = makeCanvas(256, 256);
   walnutCtx.fillStyle = '#3b2416';
-  walnutCtx.fillRect(0, 0, 512, 512);
-  for (let y = 0; y < 512; y += 32) {
-    const shade = Math.floor(Math.random() * 14);
-    walnutCtx.fillStyle = `rgb(${56 + shade}, ${34 + Math.floor(shade * 0.6)}, ${20 + Math.floor(shade * 0.4)})`;
-    walnutCtx.fillRect(0, y + 1, 512, 30);
+  walnutCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 16) {
+    const shade = (Math.random() * 14) | 0;
+    walnutCtx.fillStyle = `rgb(${56 + shade}, ${34 + ((shade * 0.6) | 0)}, ${20 + ((shade * 0.4) | 0)})`;
+    walnutCtx.fillRect(0, y + 1, 256, 14);
     walnutCtx.fillStyle = 'rgba(15, 8, 4, 0.35)';
-    walnutCtx.fillRect(0, y, 512, 1);
+    walnutCtx.fillRect(0, y, 256, 1);
   }
   const walnutTex = finalizeAlbedo(walnutC, maxAniso, 5, 5);
   disposables.push(walnutTex);
@@ -175,17 +183,17 @@ export function createMaterialLibrary(
   });
 
   // 6. Skyscraper Architectural Facade Texture
-  const [facadeC, facadeCtx] = makeCanvas(512, 512);
+  const [facadeC, facadeCtx] = makeCanvas(256, 256);
   facadeCtx.fillStyle = '#182436';
-  facadeCtx.fillRect(0, 0, 512, 512);
-  for (let y = 0; y < 512; y += 32) {
-    for (let x = 0; x < 512; x += 32) {
+  facadeCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 16) {
+    for (let x = 0; x < 256; x += 16) {
       const lit = Math.random() > 0.42;
       facadeCtx.fillStyle = lit ? '#466789' : '#1b2b40';
-      facadeCtx.fillRect(x + 3, y + 4, 26, 24);
+      facadeCtx.fillRect(x + 2, y + 2, 12, 12);
       if (lit && Math.random() > 0.6) {
         facadeCtx.fillStyle = 'rgba(253, 224, 150, 0.35)';
-        facadeCtx.fillRect(x + 5, y + 8, 22, 16);
+        facadeCtx.fillRect(x + 3, y + 4, 10, 8);
       }
     }
   }
@@ -200,16 +208,15 @@ export function createMaterialLibrary(
     emissiveIntensity: 0.35,
   });
 
-  // 7. Architectural Curtain Glass
+  // 7. Architectural Curtain Glass (no transmission pass = eliminates 2x scene render per frame)
   const curtainGlass = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#6fb2db'),
-    metalness: 0.08,
-    roughness: 0.14,
+    metalness: 0.14,
+    roughness: 0.08,
     transparent: true,
     opacity: isSoftwareGl ? 0.28 : 0.24,
-    transmission: isSoftwareGl ? 0 : 0.55,
-    ior: 1.5,
-    clearcoat: 0.7,
+    clearcoat: 0.75,
+    clearcoatRoughness: 0.08,
     depthWrite: false,
   });
 

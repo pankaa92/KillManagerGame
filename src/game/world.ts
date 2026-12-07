@@ -87,6 +87,9 @@ export interface BuiltWorld {
   streetLights: THREE.PointLight[];
   lampBulbs: THREE.Mesh[];
   interiorLights: THREE.PointLight[];
+  idleBeaconMat: THREE.MeshStandardMaterial;
+  activeBeaconMat: THREE.MeshStandardMaterial;
+  setActiveFloorLight: (floor: number) => void;
   confettiOrigin: THREE.Vector3;
   rooftopConfettiOrigin: THREE.Vector3;
   safeDoor: THREE.Mesh;
@@ -121,6 +124,8 @@ export function buildGameWorld(
   const lampBulbs: THREE.Mesh[] = [];
   const interiorLights: THREE.PointLight[] = [];
   const signUpdaters: Array<(hc: boolean) => void> = [];
+  const signMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  const signGeoCache = new Map<string, THREE.BoxGeometry>();
 
   const createSignMesh = (opts: {
     w: number;
@@ -137,47 +142,61 @@ export function buildGameWorld(
   }) => {
     const cw = opts.cw ?? 512;
     const ch = opts.ch ?? 128;
-    const canvas = document.createElement('canvas');
-    canvas.width = cw;
-    canvas.height = ch;
-    const ctx = canvas.getContext('2d')!;
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      emissiveMap: tex,
-      emissive: new THREE.Color('#ffffff'),
-      emissiveIntensity: 0.7,
-      roughness: 0.35,
-    });
+    const d = opts.d ?? 0.1;
+    const geoKey = `${opts.w}_${opts.h}_${d}`;
+    let geo = signGeoCache.get(geoKey);
+    if (!geo) {
+      geo = new THREE.BoxGeometry(opts.w, opts.h, d);
+      signGeoCache.set(geoKey, geo);
+    }
 
-    const redraw = (hc: boolean) => {
-      ctx.fillStyle = hc ? '#000000' : (opts.bg ?? '#0b1120');
-      ctx.fillRect(0, 0, cw, ch);
-      ctx.strokeStyle = hc ? '#fde047' : (opts.border ?? '#38bdf8');
-      ctx.lineWidth = hc ? 10 : 6;
-      ctx.strokeRect(4, 4, cw - 8, ch - 8);
+    const matKey = `${opts.text}|${opts.subtext ?? ''}|${opts.bg ?? ''}|${opts.fg ?? ''}|${opts.border ?? ''}|${cw}|${ch}|${opts.fontPx ?? ''}`;
+    let mat = signMatCache.get(matKey);
+    if (!mat) {
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d')!;
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        emissiveMap: tex,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveIntensity: 0.7,
+        roughness: 0.35,
+      });
 
-      ctx.fillStyle = hc ? '#fde047' : (opts.fg ?? '#f8fafc');
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const px = opts.fontPx ?? Math.round(ch * 0.4);
-      ctx.font = `bold ${px}px sans-serif`;
-      if (opts.subtext) {
-        ctx.fillText(opts.text, cw / 2, ch * 0.38);
-        ctx.fillStyle = hc ? '#ffffff' : '#cbd5e1';
-        ctx.font = `bold ${Math.round(px * 0.54)}px sans-serif`;
-        ctx.fillText(opts.subtext, cw / 2, ch * 0.74);
-      } else {
-        ctx.fillText(opts.text, cw / 2, ch / 2 + 2);
-      }
-      tex.needsUpdate = true;
-      mat.emissiveIntensity = hc ? 0.98 : 0.7;
-    };
+      const redraw = (hc: boolean) => {
+        ctx.fillStyle = hc ? '#000000' : (opts.bg ?? '#0b1120');
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.strokeStyle = hc ? '#fde047' : (opts.border ?? '#38bdf8');
+        ctx.lineWidth = hc ? 10 : 6;
+        ctx.strokeRect(4, 4, cw - 8, ch - 8);
 
-    redraw(false);
-    signUpdaters.push(redraw);
-    return new THREE.Mesh(new THREE.BoxGeometry(opts.w, opts.h, opts.d ?? 0.1), mat);
+        ctx.fillStyle = hc ? '#fde047' : (opts.fg ?? '#f8fafc');
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const px = opts.fontPx ?? Math.round(ch * 0.4);
+        ctx.font = `bold ${px}px sans-serif`;
+        if (opts.subtext) {
+          ctx.fillText(opts.text, cw / 2, ch * 0.38);
+          ctx.fillStyle = hc ? '#ffffff' : '#cbd5e1';
+          ctx.font = `bold ${Math.round(px * 0.54)}px sans-serif`;
+          ctx.fillText(opts.subtext, cw / 2, ch * 0.74);
+        } else {
+          ctx.fillText(opts.text, cw / 2, ch / 2 + 2);
+        }
+        tex.needsUpdate = true;
+        mat!.emissiveIntensity = hc ? 0.98 : 0.7;
+      };
+
+      redraw(false);
+      signUpdaters.push(redraw);
+      signMatCache.set(matKey, mat);
+    }
+
+    return new THREE.Mesh(geo, mat);
   };
 
   // =========================================================================
@@ -210,8 +229,8 @@ export function buildGameWorld(
   cityTowers.forEach(([x, z, w, h, d]) => {
     const tower = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats.skyScraperFacade);
     tower.position.set(x, h / 2, z);
-    tower.castShadow = true;
-    tower.receiveShadow = true;
+    tower.castShadow = false;
+    tower.receiveShadow = false;
     scene.add(tower);
     cameraCollisionMeshes.push(tower);
     colliders.push({
@@ -583,6 +602,7 @@ export function buildGameWorld(
   let pickSeq = 1;
 
   const crateMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85, metalness: 0.05 });
+  const crateGeo = new THREE.BoxGeometry(1.1, 1.0, 1.1);
   const explosiveMat = new THREE.MeshStandardMaterial({
     color: 0xdc2626,
     emissive: new THREE.Color('#991b1b'),
@@ -590,6 +610,7 @@ export function buildGameWorld(
     roughness: 0.4,
     metalness: 0.4,
   });
+  const canisterGeo = new THREE.CylinderGeometry(0.38, 0.42, 1.25, 12);
   const serverNodeMat = new THREE.MeshStandardMaterial({
     color: 0x0f172a,
     emissive: new THREE.Color('#0ea5e9'),
@@ -597,6 +618,20 @@ export function buildGameWorld(
     metalness: 0.7,
     roughness: 0.3,
   });
+  const serverNodeGeo = new THREE.BoxGeometry(0.9, 1.6, 0.9);
+  const healthPickupMat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: new THREE.Color('#10b981'),
+    emissiveIntensity: 1.0,
+    roughness: 0.25,
+  });
+  const ammoPickupMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: new THREE.Color('#38bdf8'),
+    emissiveIntensity: 1.0,
+    roughness: 0.25,
+  });
+  const pickupGeo = new THREE.BoxGeometry(0.45, 0.35, 0.35);
 
   const addDestructibleCrate = (
     x: number,
@@ -605,9 +640,9 @@ export function buildGameWorld(
     dropKind: 'health' | 'ammo' = 'ammo',
   ) => {
     const fy = FLOOR_HEIGHTS[floor];
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 1.1), crateMat.clone());
+    const mesh = new THREE.Mesh(crateGeo, crateMat);
     mesh.position.set(x, fy + 0.5, z);
-    mesh.castShadow = true;
+    mesh.castShadow = false;
     bldgGroup.add(mesh);
     const col: AABB = { minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6, floor };
     colliders.push(col);
@@ -629,10 +664,7 @@ export function buildGameWorld(
 
   const addExplosiveCanister = (x: number, floor: number, z: number) => {
     const fy = FLOOR_HEIGHTS[floor];
-    const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.38, 0.42, 1.25, 14),
-      explosiveMat.clone(),
-    );
+    const mesh = new THREE.Mesh(canisterGeo, explosiveMat);
     mesh.position.set(x, fy + 0.625, z);
     bldgGroup.add(mesh);
     const col: AABB = { minX: x - 0.45, maxX: x + 0.45, minZ: z - 0.45, maxZ: z + 0.45, floor };
@@ -659,7 +691,7 @@ export function buildGameWorld(
     d: number,
   ) => {
     const fy = FLOOR_HEIGHTS[floor];
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 3.4, d), mats.curtainGlass.clone());
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 3.4, d), mats.curtainGlass);
     mesh.position.set(x, fy + 1.7, z);
     bldgGroup.add(mesh);
     cameraCollisionMeshes.push(mesh);
@@ -687,13 +719,8 @@ export function buildGameWorld(
 
   const spawnDynamicPickup = (x: number, floor: number, z: number, kind: 'health' | 'ammo') => {
     const fy = FLOOR_HEIGHTS[floor] ?? 0.06;
-    const mat = new THREE.MeshStandardMaterial({
-      color: kind === 'health' ? 0x10b981 : 0x38bdf8,
-      emissive: new THREE.Color(kind === 'health' ? '#10b981' : '#38bdf8'),
-      emissiveIntensity: 1.0,
-      roughness: 0.25,
-    });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.35, 0.35), mat);
+    const mat = kind === 'health' ? healthPickupMat : ammoPickupMat;
+    const mesh = new THREE.Mesh(pickupGeo, mat);
     mesh.position.set(x, fy + 0.55, z);
     scene.add(mesh);
     pickups.push({
@@ -758,11 +785,6 @@ export function buildGameWorld(
   addDestructibleCrate(6.5, 0, 5.5, 'health');
   addExplosiveCanister(0.8, 0, -1.5);
 
-  const b1Light = new THREE.PointLight(0x93c5fd, 1.0, 34, 1.3);
-  b1Light.position.set(0, b1Y + 4.2, -1);
-  scene.add(b1Light);
-  interiorLights.push(b1Light);
-
   // =========================================================================
   // 7. FLOOR 1: GRAND CORPORATE LOBBY & RECEPTION (floor = 1)
   // =========================================================================
@@ -798,11 +820,6 @@ export function buildGameWorld(
   addDestructibleCrate(6.8, 1, 5.5, 'ammo');
   addExplosiveCanister(6.5, 1, -2.5);
 
-  const lobbyLight = new THREE.PointLight(0xfef3c7, 1.0, 34, 1.3);
-  lobbyLight.position.set(0, f1Y + 4.3, 1.5);
-  scene.add(lobbyLight);
-  interiorLights.push(lobbyLight);
-
   // =========================================================================
   // 8. FLOOR 5: OPEN-PLAN CORPORATE COMBAT FLOOR (floor = 5)
   // =========================================================================
@@ -828,11 +845,6 @@ export function buildGameWorld(
   addDestructibleCrate(7.5, 5, 4.0, 'health');
   addDestructibleCrate(-8.5, 5, -2.0, 'ammo');
   addExplosiveCanister(4.8, 5, -3.0);
-
-  const f5Light = new THREE.PointLight(0xe0f2fe, 0.95, 34, 1.3);
-  f5Light.position.set(0, f5Y + 4.3, -1);
-  scene.add(f5Light);
-  interiorLights.push(f5Light);
 
   // =========================================================================
   // 9. FLOOR 10: MEETING & SECURITY COMMAND WING (floor = 10)
@@ -868,11 +880,6 @@ export function buildGameWorld(
   addDestructibleCrate(8.0, 10, 5.5, 'ammo');
   addExplosiveCanister(0.5, 10, -4.5);
 
-  const f10Light = new THREE.PointLight(0xfef3c7, 0.95, 34, 1.3);
-  f10Light.position.set(0, f10Y + 4.3, -1);
-  scene.add(f10Light);
-  interiorLights.push(f10Light);
-
   // =========================================================================
   // 10. FLOOR 15: HIGH-SECURITY BLUE SERVER VAULT (floor = 15)
   // =========================================================================
@@ -899,7 +906,7 @@ export function buildGameWorld(
     coverSpots.push({ x: rx, z: rz + 1.25, floor: 15, radius: 1.9 });
 
     if (idx % 2 === 1) {
-      const node = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.6, 0.9), serverNodeMat.clone());
+      const node = new THREE.Mesh(serverNodeGeo, serverNodeMat);
       node.position.set(rx + 1.4, f15Y + 0.8, rz);
       bldgGroup.add(node);
       destructibles.push({
@@ -940,11 +947,6 @@ export function buildGameWorld(
   addDestructibleCrate(7.5, 15, 5.0, 'health');
   addDestructibleCrate(-2.0, 15, 6.5, 'ammo');
   addExplosiveCanister(0.2, 15, -0.5);
-
-  const f15BlueLight = new THREE.PointLight(0x38bdf8, 1.2, 34, 1.3);
-  f15BlueLight.position.set(-2, f15Y + 4.2, -3);
-  scene.add(f15BlueLight);
-  interiorLights.push(f15BlueLight);
 
   // =========================================================================
   // 11. FLOOR 19: MR. KAMLESH'S EXECUTIVE SUITE (floor = 19)
@@ -1002,10 +1004,40 @@ export function buildGameWorld(
   addDestructibleCrate(8.0, 19, 6.0, 'ammo');
   addExplosiveCanister(1.5, 19, 1.5);
 
-  const f19Light = new THREE.PointLight(0xfef3c7, 1.0, 34, 1.3);
-  f19Light.position.set(0, f19Y + 4.3, -2);
-  scene.add(f19Light);
-  interiorLights.push(f19Light);
+  // Single pooled interior floor light (replaces 6 static PointLights to cut shader cost)
+  const pooledInteriorLight = new THREE.PointLight(0x93c5fd, 1.0, 34, 1.3);
+  pooledInteriorLight.position.set(0, FLOOR_HEIGHTS[0] + 4.2, -1);
+  scene.add(pooledInteriorLight);
+  interiorLights.push(pooledInteriorLight);
+
+  const setActiveFloorLight = (floor: number) => {
+    const fy = FLOOR_HEIGHTS[floor] ?? 0.06;
+    if (floor >= 20) {
+      pooledInteriorLight.intensity = 0;
+      return;
+    }
+    if (floor === 0) {
+      pooledInteriorLight.color.setHex(0x93c5fd);
+      pooledInteriorLight.intensity = 1.0;
+      pooledInteriorLight.position.set(0, fy + 4.2, -1);
+    } else if (floor === 1) {
+      pooledInteriorLight.color.setHex(0xfef3c7);
+      pooledInteriorLight.intensity = 1.0;
+      pooledInteriorLight.position.set(0, fy + 4.3, 1.5);
+    } else if (floor === 15) {
+      pooledInteriorLight.color.setHex(0x38bdf8);
+      pooledInteriorLight.intensity = 1.2;
+      pooledInteriorLight.position.set(-2, fy + 4.2, -3);
+    } else if (floor === 19 || floor === 10) {
+      pooledInteriorLight.color.setHex(0xfef3c7);
+      pooledInteriorLight.intensity = 1.0;
+      pooledInteriorLight.position.set(0, fy + 4.3, -1.5);
+    } else {
+      pooledInteriorLight.color.setHex(0xe0f2fe);
+      pooledInteriorLight.intensity = 0.95;
+      pooledInteriorLight.position.set(0, fy + 4.3, -1);
+    }
+  };
 
   // =========================================================================
   // 12. FLOOR 20: SKYSCRAPER ROOFTOP & HELIPAD BOSS ARENA (floor = 20, y = 95.06)
@@ -1112,9 +1144,10 @@ export function buildGameWorld(
     opacity: 0.78,
     side: THREE.DoubleSide,
   });
+  const beaconRingGeo = new THREE.RingGeometry(0.45, 0.62, 24);
   interactables.forEach((item) => {
     if (!item.id.startsWith('elevator_')) {
-      const ring = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.62, 24), beaconMat.clone());
+      const ring = new THREE.Mesh(beaconRingGeo, beaconMat);
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(item.position.x, item.position.y + 0.05, item.position.z);
       ring.visible = false;
@@ -1131,6 +1164,20 @@ export function buildGameWorld(
     metalness: 0.72,
     roughness: 0.35,
   });
+  const idleBeaconMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    emissive: new THREE.Color('#f59e0b'),
+    emissiveIntensity: 0.12,
+    roughness: 0.3,
+  });
+  const activeBeaconMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    emissive: new THREE.Color('#ef4444'),
+    emissiveIntensity: 1.6,
+    roughness: 0.3,
+  });
+  const doorBeaconGeo = new THREE.BoxGeometry(2.0, 0.14, 0.18);
+  const doorPostGeo = new THREE.BoxGeometry(0.16, 2.9, 0.24);
 
   const entranceSpecs: Array<{
     id: string;
@@ -1155,16 +1202,7 @@ export function buildGameWorld(
     const fy = FLOOR_HEIGHTS[fl];
     const isHero = HERO_FLOORS.includes(fl);
     entranceSpecs.forEach((spec) => {
-      const beaconMatDoor = new THREE.MeshStandardMaterial({
-        color: 0x334155,
-        emissive: new THREE.Color('#f59e0b'),
-        emissiveIntensity: 0.12,
-        roughness: 0.3,
-      });
-      const beaconMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(2.0, 0.14, 0.18),
-        beaconMatDoor,
-      );
+      const beaconMesh = new THREE.Mesh(doorBeaconGeo, idleBeaconMat);
       beaconMesh.position.set(spec.sx, fy + 2.85, spec.sz);
       beaconMesh.rotation.y = spec.rotY;
       bldgGroup.add(beaconMesh);
@@ -1173,9 +1211,9 @@ export function buildGameWorld(
         const frameGroup = new THREE.Group();
         frameGroup.position.set(spec.sx, fy, spec.sz);
         frameGroup.rotation.y = spec.rotY;
-        const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.9, 0.24), doorFrameMat);
+        const leftPost = new THREE.Mesh(doorPostGeo, doorFrameMat);
         leftPost.position.set(-1.05, 1.45, 0);
-        const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.9, 0.24), doorFrameMat);
+        const rightPost = new THREE.Mesh(doorPostGeo, doorFrameMat);
         rightPost.position.set(1.05, 1.45, 0);
         frameGroup.add(leftPost, rightPost);
         bldgGroup.add(frameGroup);
@@ -1207,6 +1245,9 @@ export function buildGameWorld(
     streetLights,
     lampBulbs,
     interiorLights,
+    idleBeaconMat,
+    activeBeaconMat,
+    setActiveFloorLight,
     confettiOrigin: new THREE.Vector3(5.2, f19Y + 3.2, -1.5),
     rooftopConfettiOrigin: new THREE.Vector3(0, f20Y + 3.2, 6.0),
     safeDoor,

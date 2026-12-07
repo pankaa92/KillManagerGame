@@ -2,7 +2,11 @@ import React, { useState } from 'react';
 import {
   Camera,
   CloudRain,
+  Code2,
   Compass,
+  ExternalLink,
+  Info,
+  Mail,
   Monitor,
   Shield,
   Sun,
@@ -14,6 +18,7 @@ import { GameSettings, GraphicsQuality, TimeOfDay, WeatherType } from '../game/t
 
 interface PauseSettingsModalProps {
   isPausedInGame: boolean;
+  initialTab?: 'settings' | 'cast' | 'about';
   settings: GameSettings;
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
   onResume: () => void;
@@ -57,12 +62,13 @@ const CAST_PROFILES = [
 
 export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
   isPausedInGame,
+  initialTab = 'settings',
   settings,
   onUpdateSettings,
   onResume,
   onReturnToMenu,
 }) => {
-  const [activeTab, setActiveTab] = useState<'settings' | 'cast'>('settings');
+  const [activeTab, setActiveTab] = useState<'settings' | 'cast' | 'about'>(initialTab);
 
   const times: TimeOfDay[] = ['morning', 'noon', 'sunset', 'night'];
   const weathers: WeatherType[] = ['clear', 'drizzle', 'rain'];
@@ -91,7 +97,7 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
         </div>
 
         {/* Section Tabs */}
-        <div className="grid grid-cols-2 gap-2 p-1 bg-[#090c14] border border-white/10 rounded-xl">
+        <div className="grid grid-cols-3 gap-2 p-1 bg-[#090c14] border border-white/10 rounded-xl">
           <button
             type="button"
             onClick={() => setActiveTab('settings')}
@@ -116,9 +122,94 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
             <Users className="w-3.5 h-3.5" />
             <span>Characters &amp; Cast</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('about')}
+            className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'about'
+                ? 'bg-amber-400 text-zinc-950'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Info className="w-3.5 h-3.5" />
+            <span>About</span>
+          </button>
         </div>
 
-        {activeTab === 'cast' ? (
+        {activeTab === 'about' ? (
+          <div className="space-y-4">
+            <div className="p-5 rounded-xl bg-[#090c14] border border-white/10 space-y-4">
+              <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-rose-400">
+                    Developer Credits
+                  </p>
+                  <h3 className="font-display text-xl font-bold text-white mt-1">
+                    KILL YOUR MANAGER
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    No More Deadlines. No More Excuses. No More Fear.
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-amber-400/15 border border-amber-400/35 text-amber-300 shrink-0">
+                  <Code2 className="w-5 h-5" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="p-3.5 rounded-xl bg-[#101624] border border-white/10 space-y-1">
+                  <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
+                    Developed By
+                  </div>
+                  <div className="font-display text-sm font-bold text-amber-300">
+                    Groovy Developer
+                  </div>
+                </div>
+
+                <a
+                  href="mailto:GullyGroovy@gmail.com"
+                  className="p-3.5 rounded-xl bg-[#101624] border border-white/10 hover:border-sky-400/50 transition-colors space-y-1 block"
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
+                    <Mail className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Email</span>
+                  </div>
+                  <div className="text-xs font-semibold text-white break-all">
+                    GullyGroovy@gmail.com
+                  </div>
+                </a>
+
+                <a
+                  href="https://www.instagram.com/techwithgroovy/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3.5 rounded-xl bg-[#101624] border border-white/10 hover:border-rose-400/50 transition-colors space-y-1 block"
+                >
+                  <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
+                    <span>Instagram</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-rose-400" />
+                  </div>
+                  <div className="text-xs font-semibold text-rose-300 break-all">
+                    @techwithgroovy
+                  </div>
+                </a>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#101624] border border-white/8 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
+                <span>Follow updates &amp; connect with Groovy Developer:</span>
+                <a
+                  href="https://www.instagram.com/techwithgroovy/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-4"
+                >
+                  <span>https://www.instagram.com/techwithgroovy/</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            </div>
+          </div>
+        ) : activeTab === 'cast' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {CAST_PROFILES.map((c) => (
               <div

@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
-import { Play, SlidersHorizontal } from 'lucide-react';
+import { Info, Play, SlidersHorizontal } from 'lucide-react';
 import { MISSIONS } from '../game/types';
 
 interface MainMenuProps {
   onStartGame: (missionIdx?: number) => void;
   onOpenSettings: () => void;
+  onOpenAbout: () => void;
 }
 
 export const MainMenu: React.FC<MainMenuProps> = ({
   onStartGame,
   onOpenSettings,
+  onOpenAbout,
 }) => {
   const [selectedMissionIdx, setSelectedMissionIdx] = useState(0);
   const currentMission = MISSIONS[selectedMissionIdx];
@@ -17,7 +19,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   return (
     <div className="absolute inset-0 z-20 flex flex-col justify-between p-6 md:p-12 pointer-events-auto bg-gradient-to-r from-[#06080f]/95 via-[#06080f]/70 to-transparent overflow-y-auto">
       {/* Clean Minimal Top Bar */}
-      <div className="flex items-center justify-end gap-4">
+      <div className="flex items-center justify-end gap-3">
         <button
           type="button"
           onClick={onOpenSettings}
@@ -25,6 +27,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         >
           <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
           <span>Settings &amp; Cast</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenAbout}
+          className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-zinc-100 bg-[#111623] border border-white/15 rounded-lg hover:border-amber-400/60 hover:bg-[#181f31] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <Info className="w-3.5 h-3.5 text-amber-400" />
+          <span>About</span>
         </button>
       </div>
 

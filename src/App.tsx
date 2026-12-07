@@ -87,7 +87,9 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
 
   const [hud, setHud] = useState<HUDState>(INITIAL_HUD);
+  const [sceneReady, setSceneReady] = useState(false);
   const [menuSettingsOpen, setMenuSettingsOpen] = useState(false);
+  const [menuModalTab, setMenuModalTab] = useState<'settings' | 'cast' | 'about'>('settings');
   const [settings, setSettings] = useState<GameSettings>({
     viewMode: 'fps',
     cameraDistance: 4.8,
@@ -106,13 +108,20 @@ export default function App() {
   });
 
   useEffect(() => {
-    if (!canvasMountRef.current) return;
-    const engine = new GameEngine(canvasMountRef.current, (nextHud) => {
-      setHud(nextHud);
+    let disposed = false;
+    let engine: GameEngine | null = null;
+    const rafId = requestAnimationFrame(() => {
+      if (disposed || !canvasMountRef.current) return;
+      engine = new GameEngine(canvasMountRef.current, (nextHud) => {
+        setHud(nextHud);
+      });
+      engineRef.current = engine;
+      setSceneReady(true);
     });
-    engineRef.current = engine;
     return () => {
-      engine.dispose();
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      engine?.dispose();
       engineRef.current = null;
     };
   }, []);
@@ -131,18 +140,41 @@ export default function App() {
       {/* Isolated WebGL Canvas Container */}
       <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
 
+      {/* Immediate First-Paint Preloader while WebGL Shaders Warm */}
+      {!sceneReady && (
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#090b10] text-slate-100 select-none">
+          <div className="text-xs font-semibold tracking-[0.28em] uppercase text-amber-400 mb-3">
+            KILL YOUR MANAGER
+          </div>
+          <div className="w-56 h-1.5 bg-slate-800 rounded-full overflow-hidden mb-3">
+            <div className="h-full w-2/3 bg-amber-500 rounded-full" />
+          </div>
+          <div className="text-xs text-slate-400 tracking-wide">
+            Preparing 3D Tactical Arena...
+          </div>
+        </div>
+      )}
+
       {/* Main Menu */}
-      {hud.mode === 'menu' && !menuSettingsOpen && (
+      {sceneReady && hud.mode === 'menu' && !menuSettingsOpen && (
         <MainMenu
           onStartGame={(mIdx = 0) => engineRef.current?.startNewGame('supriti', mIdx)}
-          onOpenSettings={() => setMenuSettingsOpen(true)}
+          onOpenSettings={() => {
+            setMenuModalTab('settings');
+            setMenuSettingsOpen(true);
+          }}
+          onOpenAbout={() => {
+            setMenuModalTab('about');
+            setMenuSettingsOpen(true);
+          }}
         />
       )}
 
-      {/* Main Menu Settings */}
+      {/* Main Menu Settings & About */}
       {hud.mode === 'menu' && menuSettingsOpen && (
         <PauseSettingsModal
           isPausedInGame={false}
+          initialTab={menuModalTab}
           settings={settings}
           onUpdateSettings={handleUpdateSettings}
           onResume={() => setMenuSettingsOpen(false)}

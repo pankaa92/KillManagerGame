@@ -60,31 +60,90 @@ const SKIN_TONES: Record<CharacterArchetype, number> = {
   employee_b: 0xc88f6a,
 };
 
-export function createCharacterRig(
-  archetype: CharacterArchetype,
-  options?: { withVisionCone?: boolean; withWeapon?: boolean },
-): CharacterRig {
-  const root = new THREE.Group();
+interface ArchetypeMaterialSet {
+  skinMat: THREE.MeshStandardMaterial;
+  hairMat: THREE.MeshStandardMaterial;
+  topMat: THREE.MeshStandardMaterial;
+  innerShirtMat: THREE.MeshStandardMaterial;
+  pantsMat: THREE.MeshStandardMaterial;
+  shoeMat: THREE.MeshStandardMaterial;
+  accentMat: THREE.MeshPhysicalMaterial;
+  browMat: THREE.MeshStandardMaterial;
+  glowMat: THREE.MeshStandardMaterial;
+  visorMat?: THREE.MeshStandardMaterial;
+}
 
-  // Ground contact shadow disc
-  const shadowDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(archetype === 'kamlesh' || archetype === 'vikram' ? 0.52 : 0.42, 20),
-    new THREE.MeshBasicMaterial({
+const archetypeMatCache = new Map<CharacterArchetype, ArchetypeMaterialSet>();
+let sharedCharacterCommon:
+  | {
+      shadowDiscMat: THREE.MeshBasicMaterial;
+      eyeWhiteMat: THREE.MeshStandardMaterial;
+      pupilMat: THREE.MeshStandardMaterial;
+      jawMat: THREE.MeshStandardMaterial;
+      gunMat: THREE.MeshStandardMaterial;
+      coneMat: THREE.MeshBasicMaterial;
+      alertRingMat: THREE.MeshBasicMaterial;
+      shadowGeoStd: THREE.CircleGeometry;
+      shadowGeoBoss: THREE.CircleGeometry;
+      coneGeo: THREE.CircleGeometry;
+      ringGeo: THREE.RingGeometry;
+      handGeo: THREE.SphereGeometry;
+      neckGeo: THREE.CylinderGeometry;
+      craniumGeo: THREE.SphereGeometry;
+      eyeGeo: THREE.SphereGeometry;
+      pupilGeo: THREE.SphereGeometry;
+      browGeo: THREE.BoxGeometry;
+      jawGeo: THREE.BoxGeometry;
+      shoeGeo: THREE.BoxGeometry;
+    }
+  | null = null;
+
+function getSharedCharacterCommon() {
+  if (sharedCharacterCommon) return sharedCharacterCommon;
+  sharedCharacterCommon = {
+    shadowDiscMat: new THREE.MeshBasicMaterial({
       color: 0x05070a,
       transparent: true,
       opacity: 0.48,
       depthWrite: false,
     }),
-  );
-  shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.y = 0.015;
-  root.add(shadowDisc);
+    eyeWhiteMat: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 }),
+    pupilMat: new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.1 }),
+    jawMat: new THREE.MeshStandardMaterial({ color: 0x7f3a36, roughness: 0.6 }),
+    gunMat: new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.85, roughness: 0.25 }),
+    coneMat: new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+    alertRingMat: new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+    shadowGeoStd: new THREE.CircleGeometry(0.42, 16),
+    shadowGeoBoss: new THREE.CircleGeometry(0.52, 16),
+    coneGeo: new THREE.CircleGeometry(7.8, 20, -Math.PI / 4, Math.PI / 2),
+    ringGeo: new THREE.RingGeometry(0.55, 0.7, 20),
+    handGeo: new THREE.SphereGeometry(0.048, 8, 8),
+    neckGeo: new THREE.CylinderGeometry(0.058, 0.068, 0.11, 8),
+    craniumGeo: new THREE.SphereGeometry(0.138, 14, 12),
+    eyeGeo: new THREE.SphereGeometry(0.022, 6, 6),
+    pupilGeo: new THREE.SphereGeometry(0.012, 6, 6),
+    browGeo: new THREE.BoxGeometry(0.046, 0.013, 0.015),
+    jawGeo: new THREE.BoxGeometry(0.055, 0.016, 0.02),
+    shoeGeo: new THREE.BoxGeometry(0.115, 0.085, 0.23),
+  };
+  return sharedCharacterCommon;
+}
 
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: SKIN_TONES[archetype],
-    roughness: 0.52,
-    metalness: 0.03,
-  });
+function getArchetypeMaterials(archetype: CharacterArchetype): ArchetypeMaterialSet {
+  const existing = archetypeMatCache.get(archetype);
+  if (existing) return existing;
 
   const hairColor =
     archetype === 'kamlesh'
@@ -94,38 +153,88 @@ export function createCharacterRig(
         : archetype === 'vikram'
           ? 0x111827
           : 0x171412;
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: hairColor,
-    roughness: 0.68,
-    metalness: 0.05,
-  });
 
   const palette = getOutfitPalette(archetype);
-  const topMat = new THREE.MeshStandardMaterial({
-    color: palette.top,
-    roughness: 0.68,
-    metalness: archetype === 'enforcer' || archetype === 'vikram' ? 0.25 : 0.08,
-  });
-  const innerShirtMat = new THREE.MeshStandardMaterial({
-    color: palette.shirt,
-    roughness: 0.7,
-    metalness: 0.03,
-  });
-  const pantsMat = new THREE.MeshStandardMaterial({
-    color: palette.pants,
-    roughness: 0.82,
-    metalness: 0.04,
-  });
-  const shoeMat = new THREE.MeshStandardMaterial({
-    color: palette.shoes,
-    roughness: 0.32,
-    metalness: 0.16,
-  });
-  const accentMat = new THREE.MeshPhysicalMaterial({
-    color: palette.accent,
-    roughness: 0.26,
-    metalness: 0.72,
-  });
+  const isHostile =
+    archetype === 'kamlesh' ||
+    archetype === 'vikram' ||
+    archetype === 'guard' ||
+    archetype === 'enforcer';
+
+  const set: ArchetypeMaterialSet = {
+    skinMat: new THREE.MeshStandardMaterial({
+      color: SKIN_TONES[archetype],
+      roughness: 0.52,
+      metalness: 0.03,
+    }),
+    hairMat: new THREE.MeshStandardMaterial({
+      color: hairColor,
+      roughness: 0.68,
+      metalness: 0.05,
+    }),
+    topMat: new THREE.MeshStandardMaterial({
+      color: palette.top,
+      roughness: 0.68,
+      metalness: archetype === 'enforcer' || archetype === 'vikram' ? 0.25 : 0.08,
+    }),
+    innerShirtMat: new THREE.MeshStandardMaterial({
+      color: palette.shirt,
+      roughness: 0.7,
+      metalness: 0.03,
+    }),
+    pantsMat: new THREE.MeshStandardMaterial({
+      color: palette.pants,
+      roughness: 0.82,
+      metalness: 0.04,
+    }),
+    shoeMat: new THREE.MeshStandardMaterial({
+      color: palette.shoes,
+      roughness: 0.32,
+      metalness: 0.16,
+    }),
+    accentMat: new THREE.MeshPhysicalMaterial({
+      color: palette.accent,
+      roughness: 0.26,
+      metalness: 0.72,
+    }),
+    browMat: new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.8 }),
+    glowMat: new THREE.MeshStandardMaterial({
+      color: isHostile ? 0xef4444 : 0x38bdf8,
+      emissive: new THREE.Color(isHostile ? '#ef4444' : '#38bdf8'),
+      emissiveIntensity: 1.5,
+    }),
+    visorMat:
+      archetype === 'guard' || archetype === 'enforcer'
+        ? new THREE.MeshStandardMaterial({
+            color: archetype === 'enforcer' ? 0xef4444 : 0x38bdf8,
+            emissive: new THREE.Color(archetype === 'enforcer' ? '#ef4444' : '#38bdf8'),
+            emissiveIntensity: 0.7,
+          })
+        : undefined,
+  };
+
+  archetypeMatCache.set(archetype, set);
+  return set;
+}
+
+export function createCharacterRig(
+  archetype: CharacterArchetype,
+  options?: { withVisionCone?: boolean; withWeapon?: boolean },
+): CharacterRig {
+  const root = new THREE.Group();
+  const common = getSharedCharacterCommon();
+  const mats = getArchetypeMaterials(archetype);
+
+  // Ground contact shadow disc
+  const shadowDisc = new THREE.Mesh(
+    archetype === 'kamlesh' || archetype === 'vikram' ? common.shadowGeoBoss : common.shadowGeoStd,
+    common.shadowDiscMat,
+  );
+  shadowDisc.rotation.x = -Math.PI / 2;
+  shadowDisc.position.y = 0.015;
+  root.add(shadowDisc);
+
+  const { skinMat, hairMat, topMat, innerShirtMat, pantsMat, shoeMat, accentMat, browMat, glowMat } = mats;
 
   const isKamlesh = archetype === 'kamlesh';
   const isVikram = archetype === 'vikram';
@@ -158,27 +267,23 @@ export function createCharacterRig(
   buckleMesh.position.set(0, 0.06, 0.114);
   hips.add(buckleMesh);
 
+  const thighGeo = new THREE.CapsuleGeometry(0.072 * bodyScaleW, 0.3, 4, 8);
+  const shinGeo = new THREE.CapsuleGeometry(0.058 * bodyScaleW, 0.3, 4, 8);
   const buildLeg = (side: -1 | 1): THREE.Group => {
     const legGroup = new THREE.Group();
     legGroup.position.set(side * 0.1 * bodyScaleW, -0.04, 0);
 
-    const thigh = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.072 * bodyScaleW, 0.3, 6, 10),
-      pantsMat,
-    );
+    const thigh = new THREE.Mesh(thighGeo, pantsMat);
     thigh.position.y = -0.2;
     thigh.castShadow = true;
     legGroup.add(thigh);
 
-    const shin = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.058 * bodyScaleW, 0.3, 6, 10),
-      pantsMat,
-    );
+    const shin = new THREE.Mesh(shinGeo, pantsMat);
     shin.position.y = -0.55;
     shin.castShadow = true;
     legGroup.add(shin);
 
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.085, 0.23), shoeMat);
+    const shoe = new THREE.Mesh(common.shoeGeo, shoeMat);
     shoe.position.set(0, -0.82, 0.04);
     shoe.castShadow = true;
     legGroup.add(shoe);
@@ -225,28 +330,27 @@ export function createCharacterRig(
   }
 
   let muzzlePoint: THREE.Object3D | undefined;
+  const sleeveGeo = new THREE.CapsuleGeometry(0.056, 0.24, 4, 8);
+  const forearmGeo = new THREE.CapsuleGeometry(0.045, 0.22, 4, 8);
 
   const buildArm = (side: -1 | 1): THREE.Group => {
     const armGroup = new THREE.Group();
     armGroup.position.set(side * (chestW * 0.5 + 0.06), 0.44 * heightScale, 0);
 
-    const sleeve = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.056, 0.24, 6, 10),
-      topMat,
-    );
+    const sleeve = new THREE.Mesh(sleeveGeo, topMat);
     sleeve.position.y = -0.14;
     sleeve.castShadow = true;
     armGroup.add(sleeve);
 
     const forearm = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.045, 0.22, 6, 10),
+      forearmGeo,
       archetype === 'supriti' ? skinMat : topMat,
     );
     forearm.position.y = -0.37;
     forearm.castShadow = true;
     armGroup.add(forearm);
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 10), skinMat);
+    const hand = new THREE.Mesh(common.handGeo, skinMat);
     hand.position.y = -0.52;
     armGroup.add(hand);
 
@@ -256,28 +360,19 @@ export function createCharacterRig(
       weaponGroup.position.set(0, -0.53, 0.08);
       weaponGroup.rotation.x = Math.PI / 2;
 
-      const gunMat = new THREE.MeshStandardMaterial({
-        color: 0x0f172a,
-        metalness: 0.85,
-        roughness: 0.25,
-      });
       const barrelLen = isVikram || isKamlesh ? 0.42 : 0.28;
-      const slide = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.065, barrelLen), gunMat);
+      const slide = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.065, barrelLen), common.gunMat);
       slide.position.z = barrelLen * 0.45;
       weaponGroup.add(slide);
 
-      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.11, 0.055), gunMat);
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.11, 0.055), common.gunMat);
       grip.position.set(0, -0.06, 0.02);
       grip.rotation.x = 0.2;
       weaponGroup.add(grip);
 
       const glowStrip = new THREE.Mesh(
         new THREE.BoxGeometry(0.056, 0.014, barrelLen * 0.6),
-        new THREE.MeshStandardMaterial({
-          color: isKamlesh || isVikram || isGuard ? 0xef4444 : 0x38bdf8,
-          emissive: new THREE.Color(isKamlesh || isVikram || isGuard ? '#ef4444' : '#38bdf8'),
-          emissiveIntensity: 1.5,
-        }),
+        glowMat,
       );
       glowStrip.position.set(0, 0.02, barrelLen * 0.45);
       weaponGroup.add(glowStrip);
@@ -297,7 +392,7 @@ export function createCharacterRig(
   const rightArm = buildArm(1);
   torso.add(leftArm, rightArm);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.068, 0.11, 10), skinMat);
+  const neck = new THREE.Mesh(common.neckGeo, skinMat);
   neck.position.y = 0.51 * heightScale;
   torso.add(neck);
 
@@ -305,26 +400,23 @@ export function createCharacterRig(
   head.position.y = 0.65 * heightScale;
   torso.add(head);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.138, 18, 16), skinMat);
+  const cranium = new THREE.Mesh(common.craniumGeo, skinMat);
   cranium.scale.set(0.94, 1.08, 0.98);
   cranium.castShadow = true;
   head.add(cranium);
 
-  const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 });
-  const pupilMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.1 });
   [-1, 1].forEach((side) => {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 8), eyeWhiteMat);
+    const eye = new THREE.Mesh(common.eyeGeo, common.eyeWhiteMat);
     eye.position.set(side * 0.048, 0.02, 0.122);
     head.add(eye);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 8), pupilMat);
+    const pupil = new THREE.Mesh(common.pupilGeo, common.pupilMat);
     pupil.position.set(side * 0.048, 0.02, 0.138);
     head.add(pupil);
   });
 
-  const browMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.8 });
-  const leftBrow = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.013, 0.015), browMat);
+  const leftBrow = new THREE.Mesh(common.browGeo, browMat);
   leftBrow.position.set(-0.048, 0.05, 0.132);
-  const rightBrow = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.013, 0.015), browMat);
+  const rightBrow = new THREE.Mesh(common.browGeo, browMat);
   rightBrow.position.set(0.048, 0.05, 0.132);
   if (isKamlesh || isVikram) {
     leftBrow.rotation.z = -0.34;
@@ -335,33 +427,26 @@ export function createCharacterRig(
   }
   head.add(leftBrow, rightBrow);
 
-  const jaw = new THREE.Mesh(
-    new THREE.BoxGeometry(0.055, 0.016, 0.02),
-    new THREE.MeshStandardMaterial({ color: 0x7f3a36, roughness: 0.6 }),
-  );
+  const jaw = new THREE.Mesh(common.jawGeo, common.jawMat);
   jaw.position.set(0, -0.052, 0.126);
   head.add(jaw);
 
   if (isGuard) {
-    const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.144, 0.09, 16), topMat);
+    const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.144, 0.09, 12), topMat);
     capCrown.position.y = 0.09;
     head.add(capCrown);
     const visor = new THREE.Mesh(
       new THREE.BoxGeometry(0.19, 0.045, 0.05),
-      new THREE.MeshStandardMaterial({
-        color: archetype === 'enforcer' ? 0xef4444 : 0x38bdf8,
-        emissive: new THREE.Color(archetype === 'enforcer' ? '#ef4444' : '#38bdf8'),
-        emissiveIntensity: 0.7,
-      }),
+      mats.visorMat!,
     );
     visor.position.set(0, 0.02, 0.14);
     head.add(visor);
   } else if (archetype === 'supriti' || archetype === 'employee_a') {
-    const hairTop = new THREE.Mesh(new THREE.SphereGeometry(0.146, 14, 12), hairMat);
+    const hairTop = new THREE.Mesh(new THREE.SphereGeometry(0.146, 12, 10), hairMat);
     hairTop.position.set(0, 0.03, -0.015);
     head.add(hairTop);
     // Sleek tied ponytail for action protagonist silhouette
-    const ponytail = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.22, 6, 8), hairMat);
+    const ponytail = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.22, 4, 8), hairMat);
     ponytail.position.set(0, -0.04, -0.15);
     ponytail.rotation.x = 0.38;
     head.add(ponytail);
@@ -373,7 +458,7 @@ export function createCharacterRig(
     stache.position.set(0, -0.026, 0.132);
     head.add(stache);
   } else {
-    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.142, 12, 10), hairMat);
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.142, 10, 8), hairMat);
     hairCap.position.set(0, 0.045, -0.01);
     hairCap.scale.set(1, 0.85, 1.02);
     head.add(hairCap);
@@ -382,31 +467,16 @@ export function createCharacterRig(
   let visionCone: THREE.Mesh | undefined;
   let alertRing: THREE.Mesh | undefined;
   if (options?.withVisionCone) {
-    const coneGeo = new THREE.CircleGeometry(7.8, 24, -Math.PI / 4, Math.PI / 2);
-    const coneMat = new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
-      transparent: true,
-      opacity: 0.14,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    visionCone = new THREE.Mesh(coneGeo, coneMat);
+    visionCone = new THREE.Mesh(common.coneGeo, common.coneMat);
     visionCone.rotation.x = -Math.PI / 2;
     visionCone.rotation.z = Math.PI / 2;
     visionCone.position.y = 0.04;
     root.add(visionCone);
 
-    const ringGeo = new THREE.RingGeometry(0.55, 0.7, 24);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xef4444,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    alertRing = new THREE.Mesh(ringGeo, ringMat);
+    alertRing = new THREE.Mesh(common.ringGeo, common.alertRingMat);
     alertRing.rotation.x = -Math.PI / 2;
     alertRing.position.y = 0.05;
+    alertRing.visible = false;
     root.add(alertRing);
   }
 
