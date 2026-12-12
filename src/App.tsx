@@ -80,6 +80,15 @@ const INITIAL_HUD: HUDState = {
   pointerLocked: false,
   floorHostilesRemaining: 3,
   killFeed: [],
+  meleeBrawlMode: false,
+  meleeComboCount: 0,
+  meleeComboStep: 0,
+  isBlocking: false,
+  counterWindowActive: false,
+  isLockedOn: false,
+  finisherReady: false,
+  grabReady: false,
+  bossTargetScreen: null,
 };
 
 export default function App() {
@@ -191,7 +200,16 @@ export default function App() {
           onInteract={() => engineRef.current?.triggerInteract()}
           onFire={() => engineRef.current?.firePlayerWeapon(true)}
           onReload={() => engineRef.current?.triggerReload()}
-          onMelee={() => engineRef.current?.triggerMeleeStrike()}
+          onMelee={() =>
+            hud.meleeBrawlMode
+              ? engineRef.current?.triggerLightPunch()
+              : engineRef.current?.triggerMeleeStrike()
+          }
+          onHeavyPunch={() => engineRef.current?.triggerHeavyPunch()}
+          onBlockToggle={() => engineRef.current?.setBlocking(!hud.isBlocking)}
+          onGrabSlam={() => engineRef.current?.triggerGrabSlam()}
+          onFinisher={() => engineRef.current?.triggerContextualFinisher()}
+          onToggleLockOn={() => engineRef.current?.toggleTargetLock()}
           onDodge={() => engineRef.current?.triggerDodgeRoll()}
           onToggleCover={handleToggleCover}
           onSelectWeapon={(slot) => engineRef.current?.switchWeapon(slot)}

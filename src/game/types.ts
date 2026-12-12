@@ -66,8 +66,11 @@ export interface CutsceneLine {
     | 'boardroom'
     | 'rooftop_orbit'
     | 'city_hero'
-    | 'parking_infil';
-  mood?: 'determined' | 'angry' | 'excited' | 'alert' | 'triumph' | 'nervous';
+    | 'parking_infil'
+    | 'exec_confrontation'
+    | 'exec_takedown'
+    | 'exec_exhausted';
+  mood?: 'determined' | 'angry' | 'excited' | 'alert' | 'triumph' | 'nervous' | 'exhausted';
 }
 
 export interface MissionStep {
@@ -115,6 +118,11 @@ export interface BossHudInfo {
   hp: number;
   maxHp: number;
   phase: number;
+  stamina?: number;
+  maxStamina?: number;
+  postureState?: 'aggressive' | 'blocking' | 'dodging' | 'staggered' | 'enraged' | 'recovering';
+  telegraphText?: string | null;
+  envDamagePct?: number;
 }
 
 export interface ElevatorRideHud {
@@ -194,6 +202,15 @@ export interface HUDState {
   pointerLocked: boolean;
   floorHostilesRemaining: number;
   killFeed: KillFeedEntry[];
+  meleeBrawlMode?: boolean;
+  meleeComboCount?: number;
+  meleeComboStep?: number;
+  isBlocking?: boolean;
+  counterWindowActive?: boolean;
+  isLockedOn?: boolean;
+  finisherReady?: boolean;
+  grabReady?: boolean;
+  bossTargetScreen?: { x: number; y: number; visible: boolean } | null;
 }
 
 export const MISSIONS: MissionDefinition[] = [
@@ -298,26 +315,26 @@ export const MISSIONS: MissionDefinition[] = [
   },
   {
     number: 5,
-    title: 'SKYLINE RECKONING',
-    subtitle: 'Ascend to the 20th-Floor Rooftop Helipad for the final showdown against Mr. Kamlesh.',
-    environmentLabel: 'Dawn Storm · Floor 20 Rooftop (100m Altitude)',
+    title: 'KILL YOUR MANAGER',
+    subtitle: 'Face Mr. Kamlesh inside his Floor 19 Executive Office in a brutal hand-to-hand showdown.',
+    environmentLabel: 'Storm Night · Floor 19 Executive Office',
     steps: [
       {
         id: 'm5_kamlesh_boss',
-        title: 'Defeat Mr. Kamlesh on the Rooftop Helipad',
+        title: 'Defeat Mr. Kamlesh in the Executive Office',
         description:
-          'Take the Elevator to Floor 20 Rooftop! Dodge Kamlesh’s shockwave bursts, use helipad cover, and defeat him!',
-        targetZone: { x: 0, z: 0, floor: 20, radius: 8.0 },
-        targetFloor: 20,
-        requiresClearFloor: 20,
+          'Hand-to-hand duel on Floor 19! Chain punches [LMB], Heavy strikes [F], Block & Counter [RMB/C], Dodge [Space], Grab/Slam [G], Lock-On [R], Finisher [E]!',
+        targetZone: { x: -1.5, z: -2.0, floor: 19, radius: 11.5 },
+        targetFloor: 19,
+        requiresClearFloor: 19,
       },
       {
         id: 'm5_ending',
-        title: 'Seize the ApexCore Helipad & Choose Your Ending',
+        title: 'Decide ApexCore’s Final Fate',
         description:
-          'Mr. Kamlesh is down! Step to the Rooftop Command Console [E] to trigger your chosen ending.',
-        targetInteractId: 'rooftop_finale_console',
-        targetFloor: 20,
+          'Mr. Kamlesh is defeated inside his shattered office. Seal ApexCore’s fate and witness the ending.',
+        targetInteractId: 'kamlesh_vault_terminal',
+        targetFloor: 19,
       },
     ],
   },

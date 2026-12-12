@@ -131,6 +131,8 @@ export class GameEngine {
   private hemiLight!: THREE.HemisphereLight;
   private rimLight!: THREE.DirectionalLight;
   private muzzleLight!: THREE.PointLight;
+  private heroFillLight!: THREE.PointLight;
+  private heroRimLight!: THREE.PointLight;
   private baseSunIntensity = 0.72;
   private baseHemiIntensity = 0.45;
 
@@ -267,6 +269,45 @@ export class GameEngine {
   private toasts: ToastMessage[] = [];
   private toastIdSeq = 1;
 
+  // Final Mission (Mission 5) Floor 19 Hand-to-Hand Boss Brawl State
+  private isLockedOn = true;
+  private isBlocking = false;
+  private blockJustPressedTimer = 0;
+  private meleeComboStep = 0;
+  private meleeComboCount = 0;
+  private meleeComboResetTimer = 0;
+  private playerAttackAnim: CharacterAnimState | null = null;
+  private playerAttackAnimTimer = 0;
+  private playerLungeVel = new THREE.Vector3();
+  private playerLungeTimer = 0;
+  private grabCooldown = 0;
+  private evadeCounterBuffTimer = 0;
+  private bossStamina = 100;
+  private bossMaxStamina = 100;
+  private bossPostureState: 'aggressive' | 'blocking' | 'dodging' | 'staggered' | 'enraged' | 'recovering' = 'aggressive';
+  private bossStaggerTimer = 0;
+  private bossBlockTimer = 0;
+  private bossLightHitsBlocked = 0;
+  private bossLightHitsTaken = 0;
+  private bossAttackCooldown = 1.4;
+  private bossAttackWindup = 0;
+  private bossPendingAttackKind: 'jab' | 'combo' | 'heavy_unblockable' | 'rush_flurry' | null = null;
+  private bossComboRemaining = 0;
+  private bossTelegraphText: string | null = null;
+  private bossKnockbackVel = new THREE.Vector3();
+  private bossKnockbackTimer = 0;
+  private bossAnimOverride: CharacterAnimState | null = null;
+  private bossAnimTimer = 0;
+  private slowMoTimer = 0;
+  private slowMoScale = 1.0;
+  private camShakeTrauma = 0;
+  private brawlTime = 0;
+  private envDamagePct = 0;
+  private finisherCinematicTimer = 0;
+  private finalTakedownTimer = 0;
+  private postFightExhaustedMode = false;
+  private lastTakedownBeat = 0;
+
   private settings: GameSettings = {
     viewMode: 'fps',
     cameraDistance: 4.4,
@@ -369,6 +410,12 @@ export class GameEngine {
 
     this.muzzleLight = new THREE.PointLight(0x38bdf8, 0, 8, 2);
     this.scene.add(this.muzzleLight);
+
+    this.heroFillLight = new THREE.PointLight(0xffe9d6, 0, 6.5, 2);
+    this.scene.add(this.heroFillLight);
+
+    this.heroRimLight = new THREE.PointLight(0x9fd0ff, 0, 5.5, 2);
+    this.scene.add(this.heroRimLight);
 
     this.mats = createMaterialLibrary(this.renderer, this.isSoftwareGl);
     this.world = buildGameWorld(this.scene, this.mats, this.isSoftwareGl);
@@ -957,6 +1004,32 @@ export class GameEngine {
 
     if (this.mode !== 'playing' || this.elevatorRide) return;
 
+    // Final Mission (Floor 19 Hand-to-Hand Brawl) Responsive Controls
+    if (this.isFinalBossBrawlActive()) {
+      if (this.finalTakedownTimer > 0 || this.finisherCinematicTimer > 0) return;
+      if (code === 'KeyE') {
+        if (this.canExecuteBossFinisher()) {
+          this.triggerContextualFinisher();
+        } else {
+          this.triggerInteract();
+        }
+      } else if (code === 'KeyQ') {
+        this.triggerLightPunch();
+      } else if (code === 'KeyF') {
+        this.triggerHeavyPunch();
+      } else if (code === 'KeyG') {
+        this.triggerGrabSlam();
+      } else if (code === 'KeyR') {
+        this.toggleTargetLock();
+      } else if (code === 'KeyC') {
+        this.setBlocking(!this.isBlocking);
+      } else if (code === 'Space') {
+        e.preventDefault();
+        this.triggerDodgeRoll();
+      }
+      return;
+    }
+
     if (code === 'Digit1') {
       this.switchWeapon('rifle');
     } else if (code === 'Digit2') {
@@ -1017,6 +1090,25 @@ export class GameEngine {
     this.sound.init();
     if (this.mode !== 'playing' || this.elevatorRide) return;
     if (e.target !== this.renderer.domElement) return;
+    if (this.isFinalBossBrawlActive()) {
+      if (this.finalTakedownTimer > 0 || this.finisherCinematicTimer > 0) return;
+      if (e.button === 2) {
+        this.setBlocking(true);
+        return;
+      }
+      if (e.button === 0) {
+        this.isPointerDown = true;
+        this.pointerDragMoved = false;
+        this.pointerDownPos = { x: e.clientX, y: e.clientY };
+        if (e.shiftKey) {
+          this.triggerHeavyPunch();
+        } else {
+          this.triggerLightPunch();
+        }
+        return;
+      }
+    }
+
     if (this.settings.viewMode === 'fps' && !this.pointerLocked && !this.activeVehicle) {
       this.requestCanvasPointerLock();
     }
@@ -1109,6 +1201,9 @@ export class GameEngine {
 
   private handlePointerUp = (e: PointerEvent): void => {
     if (e.button === 2) {
+      if (this.isFinalBossBrawlActive()) {
+        this.setBlocking(false);
+      }
       this.isAiming = false;
       this.emitHud();
     }
@@ -1118,7 +1213,7 @@ export class GameEngine {
 
   private handleWheel = (e: WheelEvent): void => {
     if (this.mode !== 'playing') return;
-    if (this.settings.viewMode === 'fps' && !this.activeVehicle) {
+    if (!this.isFinalBossBrawlActive() && this.settings.viewMode === 'fps' && !this.activeVehicle) {
       const order: WeaponSlotId[] = ['rifle', 'pistol', 'knife'];
       const idx = order.indexOf(this.activeWeapon);
       const nextIdx = (idx + (e.deltaY > 0 ? 1 : -1) + order.length) % order.length;
@@ -1167,6 +1262,13 @@ export class GameEngine {
     this.elevatorRide = null;
     this.elevatorTargetY = null;
     this.world.safeDoor.rotation.y = 0;
+    this.world.resetExecOfficeProps();
+    this.postFightExhaustedMode = false;
+    this.finalTakedownTimer = 0;
+    this.finisherCinematicTimer = 0;
+    this.slowMoTimer = 0;
+    this.slowMoScale = 1.0;
+    this.camShakeTrauma = 0;
 
     // Reset Destructibles & Pickups
     this.world.destructibles.forEach((d) => {
@@ -1198,7 +1300,14 @@ export class GameEngine {
     });
     this.enemies.forEach((en) => {
       en.defeated = false;
-      en.hp = en.maxHp;
+      if (en.id === 'f20_kamlesh') {
+        en.floor = 20;
+        en.hp = 460;
+        en.maxHp = 460;
+        en.homePos.set(-5.0, FLOOR_HEIGHTS[20], -2.5);
+      } else {
+        en.hp = en.maxHp;
+      }
       en.bossPhase = 1;
       en.alerted = en.isBoss;
       en.enteredCombatArea = true;
@@ -1210,9 +1319,11 @@ export class GameEngine {
       en.position.copy(en.homePos);
       en.rig.root.position.copy(en.homePos);
       en.rig.root.visible = true;
+      if (en.rig.weaponGroup) en.rig.weaponGroup.visible = true;
       en.animState = 'walk';
       en.hitReactTimer = 0;
     });
+    if (this.playerRig.weaponGroup) this.playerRig.weaponGroup.visible = true;
 
     this.setupMissionStartState(this.missionIndex);
   }
@@ -1312,18 +1423,112 @@ export class GameEngine {
       this.setMode('playing');
       this.addToast('Mission 04: Defeat Floor 19 Executive Guards and crack Kamlesh’s Safe!', 'combat');
     } else {
-      this.keycardLevel = 3;
-      this.updateSettings({ timeOfDay: 'sunset', weather: 'rain' });
-      this.timeHours = 6.2;
-      this.applyTimeAndWeatherVisuals();
-      this.playerFloor = 20;
-      this.playerPos.set(9.2, FLOOR_HEIGHTS[20], -6.2);
-      this.camYaw = 2.25;
-      this.playerYaw = 2.25 + Math.PI;
-      this.world.elevatorCab.position.y = FLOOR_HEIGHTS[20];
-      this.snapCameraImmediate();
+      this.prepareFinalBossBattle();
       this.startKamleshBossCutscene();
     }
+  }
+
+  private isFinalBossBrawlActive(): boolean {
+    return (
+      this.missionIndex === 4 &&
+      this.playerFloor === 19 &&
+      !this.postFightExhaustedMode &&
+      this.endingId === null
+    );
+  }
+
+  private prepareFinalBossBattle(): void {
+    const f19Y = FLOOR_HEIGHTS[19];
+    this.keycardLevel = 3;
+    this.updateSettings({ timeOfDay: 'night', weather: 'rain' });
+    this.timeHours = 23.6;
+    this.applyTimeAndWeatherVisuals();
+    this.world.resetExecOfficeProps();
+
+    // Ensure zero side guards spawn or stand behind Supriti — strict 1v1 showdown!
+    this.waveState = null;
+    this.triggeredFloorWaves.add(19);
+    this.enemies.forEach((en) => {
+      if (en.id !== 'f20_kamlesh' && (en.floor === 19 || en.floor === 20)) {
+        en.defeated = true;
+        en.rig.root.visible = false;
+      }
+    });
+
+    // Stage Supriti and Mr. Kamlesh cleanly facing each other inside Floor 19 Executive Office
+    this.playerFloor = 19;
+    this.playerPos.set(-1.6, f19Y, 4.6);
+    this.world.elevatorCab.position.y = f19Y;
+    this.activeVehicle = null;
+    this.isCrouching = false;
+    this.isInCover = false;
+    this.isAiming = false;
+    this.useCursorAim = false;
+    this.exitCanvasPointerLock();
+
+    const kb = this.kamleshBoss;
+    kb.floor = 19;
+    kb.hp = 1200;
+    kb.maxHp = 1200;
+    kb.bossPhase = 1;
+    kb.defeated = false;
+    kb.alerted = true;
+    kb.speed = 3.2;
+    kb.position.set(-2.4, f19Y, -3.2);
+    kb.yaw = Math.atan2(this.playerPos.x - kb.position.x, this.playerPos.z - kb.position.z);
+    kb.rig.root.position.copy(kb.position);
+    kb.rig.root.rotation.y = kb.yaw;
+    kb.rig.root.visible = true;
+    if (kb.rig.weaponGroup) kb.rig.weaponGroup.visible = false;
+    if (this.playerRig.weaponGroup) this.playerRig.weaponGroup.visible = false;
+
+    const dx = kb.position.x - this.playerPos.x;
+    const dz = kb.position.z - this.playerPos.z;
+    this.playerYaw = Math.atan2(dx, dz);
+    this.camYaw = this.playerYaw - Math.PI;
+    this.camPitch = 0.24;
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.playerRig.root.visible = true;
+
+    // Reset melee & boss combat variables
+    this.health = 100;
+    this.stamina = 100;
+    this.isLockedOn = true;
+    this.isBlocking = false;
+    this.blockJustPressedTimer = 0;
+    this.meleeComboStep = 0;
+    this.meleeComboCount = 0;
+    this.meleeComboResetTimer = 0;
+    this.playerAttackAnim = null;
+    this.playerAttackAnimTimer = 0;
+    this.playerLungeTimer = 0;
+    this.grabCooldown = 0;
+    this.evadeCounterBuffTimer = 0;
+    this.bossStamina = 100;
+    this.bossMaxStamina = 100;
+    this.bossPostureState = 'aggressive';
+    this.bossStaggerTimer = 0;
+    this.bossBlockTimer = 0;
+    this.bossLightHitsBlocked = 0;
+    this.bossLightHitsTaken = 0;
+    this.bossAttackCooldown = 1.3;
+    this.bossAttackWindup = 0;
+    this.bossPendingAttackKind = null;
+    this.bossComboRemaining = 0;
+    this.bossTelegraphText = null;
+    this.bossKnockbackTimer = 0;
+    this.bossAnimOverride = null;
+    this.bossAnimTimer = 0;
+    this.slowMoTimer = 0;
+    this.slowMoScale = 1.0;
+    this.camShakeTrauma = 0;
+    this.envDamagePct = 0;
+    this.finisherCinematicTimer = 0;
+    this.finalTakedownTimer = 0;
+    this.postFightExhaustedMode = false;
+    this.world.setExecBossLight(1, 0, false);
+    this.snapCameraImmediate();
   }
 
   private startKamleshBossCutscene(): void {
@@ -1331,23 +1536,33 @@ export class GameEngine {
       [
         {
           speaker: 'Mr. Kamlesh',
-          role: 'Syndicate Director · Floor 20 Rooftop',
-          text: 'Twenty floors, all my guards, even Vikram—you actually made it up here, Supriti! Too bad nobody walks off my helipad alive!',
-          cameraPreset: 'kamlesh',
+          role: 'Syndicate Director · Floor 19 Executive Office',
+          text: 'Twenty floors, my security team, even Vikram—and you march right into my office empty-handed? Security is locked out, Supriti. No guns, no backup—just you and me.',
+          cameraPreset: 'exec_confrontation',
           mood: 'angry',
         },
         {
           speaker: 'Supriti',
-          role: 'Final Reckoning',
-          text: 'Your offshore accounts and blackmail files are already in my hands, Kamlesh. Step away from the console or go down the hard way.',
-          cameraPreset: 'rooftop_orbit',
+          role: 'Final Confrontation',
+          text: 'Every unpaid night, every threat, every life you crushed inside these glass walls ends right here on this floor, Kamlesh.',
+          cameraPreset: 'hero',
           mood: 'determined',
+        },
+        {
+          speaker: 'Mr. Kamlesh',
+          role: 'Syndicate Director',
+          text: 'Come on then! Let’s see how long that defiance lasts when I break your spirit across my own desk!',
+          cameraPreset: 'kamlesh',
+          mood: 'angry',
         },
       ],
       () => {
-        this.sound.playAlertWhistle();
+        this.sound.playBossRoar();
         this.setMode('playing');
-        this.addToast('BOSS BATTLE: Defeat Mr. Kamlesh! Use concrete blocks [C] & dodge shockwaves [Space]!', 'warning');
+        this.addToast(
+          'FINAL SHOWDOWN: [LMB] Combo · [F] Heavy · [RMB/C] Block & Parry · [Space] Dodge · [G] Grab · [R] Lock-On · [E] Finisher',
+          'warning',
+        );
       },
     );
   }
@@ -1410,13 +1625,20 @@ export class GameEngine {
       this.world.safeDoor.rotation.y = -1.6;
       this.evidenceCollected += 2;
       this.sound.playHackSuccess();
-      this.addToast('Syndicate Files Secured! Ascend to Floor 20 Rooftop to confront Mr. Kamlesh!', 'success');
       this.completeCurrentStep(bonusScore);
+      // Transition cleanly into the Final Mission Executive Office showdown on Floor 19!
+      this.prepareFinalBossBattle();
+      this.startKamleshBossCutscene();
     } else if (ch === 'm5_ending_choice') {
       const finalEnding: StoryEndingId = chosenEnding ?? 'justice';
       this.endingId = finalEnding;
       this.score += bonusScore;
-      this.spawnBurst(this.world.rooftopConfettiOrigin, 120, 11);
+      const onExecFloor = this.playerFloor === 19;
+      this.spawnBurst(
+        onExecFloor ? this.world.confettiOrigin : this.world.rooftopConfettiOrigin,
+        120,
+        11,
+      );
       this.sound.playPrankHorn();
 
       const lines: CutsceneLine[] =
@@ -1426,7 +1648,7 @@ export class GameEngine {
                 speaker: 'Supriti',
                 role: 'Whistleblower Justice Ending',
                 text: 'Transmission complete. Every forged invoice, shell wire, and blackmail tape is live with Police & Regulators. Look at the skyline, Kamlesh—your reign is over.',
-                cameraPreset: 'rooftop_orbit',
+                cameraPreset: onExecFloor ? 'wide_office' : 'rooftop_orbit',
                 mood: 'triumph',
               },
             ]
@@ -1436,7 +1658,7 @@ export class GameEngine {
                   speaker: 'Supriti',
                   role: 'Corruption Shattered Ending',
                   text: 'The board has frozen Kamlesh’s shares and handed emergency oversight to the employees he crushed. ApexCore rebuilds under honest leadership today.',
-                  cameraPreset: 'rooftop_orbit',
+                  cameraPreset: onExecFloor ? 'wide_office' : 'rooftop_orbit',
                   mood: 'triumph',
                 },
               ]
@@ -1445,8 +1667,8 @@ export class GameEngine {
                   speaker: 'Supriti',
                   role: 'Ghost of ApexCore Ending',
                   text: 'Sirens echo twenty stories below while the encrypted ledger rests safely in my drive. Nobody will ever trace who dismantled Kamlesh’s syndicate tonight.',
-                  cameraPreset: 'rooftop_orbit',
-                  mood: 'determined',
+                  cameraPreset: onExecFloor ? 'exec_exhausted' : 'rooftop_orbit',
+                  mood: 'exhausted',
                 },
               ];
 
@@ -1500,8 +1722,14 @@ export class GameEngine {
     this.crosshairSpread = 0;
     this.damageFlash = 0;
     this.activeVehicle = null;
-    const respawnFloor = this.missionIndex === 0 ? 0 : this.missionIndex === 1 ? 5 : this.missionIndex === 2 ? 15 : this.missionIndex === 3 ? 19 : 20;
+    const respawnFloor = this.missionIndex === 0 ? 0 : this.missionIndex === 1 ? 5 : this.missionIndex === 2 ? 15 : 19;
     this.playerFloor = respawnFloor;
+    if (this.missionIndex === 4) {
+      this.prepareFinalBossBattle();
+      this.setMode('playing');
+      this.addToast('Rematch in Executive Office! Time Block [RMB/C] for Counters and break guard with Heavy [F]!', 'info');
+      return;
+    }
     if (respawnFloor === 0) {
       this.playerPos.set(0, FLOOR_HEIGHTS[0], 7.4);
       this.camYaw = 0;
@@ -1601,6 +1829,10 @@ export class GameEngine {
   }
 
   public toggleViewMode(): void {
+    if (this.isFinalBossBrawlActive()) {
+      this.addToast('Final Hand-to-Hand Boss Fight stays in Third-Person Action Camera!', 'info');
+      return;
+    }
     const nextMode = this.settings.viewMode === 'fps' ? 'tps' : 'fps';
     this.settings = { ...this.settings, viewMode: nextMode };
     if (nextMode === 'tps') {
@@ -1819,6 +2051,10 @@ export class GameEngine {
     }
 
     if (en.hp <= 0) {
+      if (en.id === 'f20_kamlesh' && this.missionIndex === 4 && !en.defeated) {
+        this.startFinalBossTakedownSequence();
+        return;
+      }
       en.defeated = true;
       en.animState = 'downed';
       this.enemiesDefeated++;
@@ -1903,7 +2139,12 @@ export class GameEngine {
   }
 
   public triggerMeleeStrike(): void {
-    if (this.mode !== 'playing' || this.activeVehicle || this.meleeCooldown > 0) return;
+    if (this.mode !== 'playing' || this.activeVehicle) return;
+    if (this.isFinalBossBrawlActive()) {
+      this.triggerLightPunch();
+      return;
+    }
+    if (this.meleeCooldown > 0) return;
     this.sound.init();
     this.meleeCooldown = this.activeWeapon === 'knife' ? 0.42 : 0.65;
     this.meleeAnimTimer = 0.3;
@@ -1932,11 +2173,12 @@ export class GameEngine {
 
   public triggerDodgeRoll(): void {
     if (this.mode !== 'playing' || this.activeVehicle || this.dodgeCooldown > 0 || this.dodgeTimer > 0) return;
-    if (this.stamina < 20) return;
+    if (this.stamina < 18) return;
     this.sound.init();
-    this.stamina -= 20;
+    this.stamina -= 18;
+    this.isBlocking = false;
     this.dodgeTimer = 0.42;
-    this.dodgeCooldown = 0.72;
+    this.dodgeCooldown = 0.68;
     this.isCrouching = false;
 
     const fwdX = -Math.sin(this.camYaw);
@@ -1952,12 +2194,404 @@ export class GameEngine {
 
     if (Math.abs(mx) > 0.1 || Math.abs(mz) > 0.1) {
       this.dodgeDir.set(fwdX * mz + rightX * mx, 0, fwdZ * mz + rightZ * mx).normalize();
+    } else if (this.isFinalBossBrawlActive()) {
+      // Quick lateral sidestep when dodging neutral during boss brawl
+      this.dodgeDir.set(rightX, 0, rightZ).normalize();
     } else {
       this.dodgeDir.set(fwdX, 0, fwdZ).normalize();
     }
     this.playerYaw = Math.atan2(this.dodgeDir.x, this.dodgeDir.z);
     this.sound.playDodgeWhoosh();
     this.spawnBurst(this.playerPos.clone().add(new THREE.Vector3(0, 0.3, 0)), 10, 3);
+
+    // Reward close-range evasion right before Kamlesh swings!
+    if (this.isFinalBossBrawlActive() && this.bossAttackWindup > 0 && this.kamleshBoss.position.distanceTo(this.playerPos) < 3.8) {
+      this.evadeCounterBuffTimer = 1.6;
+      this.stamina = Math.min(100, this.stamina + 12);
+      this.slowMoTimer = 0.25;
+      this.slowMoScale = 0.42;
+      this.addToast('Clean Evade! Next strike empowers!', 'info');
+    }
+    this.emitHud();
+  }
+
+  // =========================================================================
+  // FINAL MISSION HAND-TO-HAND COMBAT SYSTEM (FLOOR 19 EXECUTIVE OFFICE)
+  // =========================================================================
+
+  private faceTargetDuringAttack(): void {
+    const kb = this.kamleshBoss;
+    const dx = kb.position.x - this.playerPos.x;
+    const dz = kb.position.z - this.playerPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (this.isLockedOn || dist < 4.5) {
+      this.playerYaw = Math.atan2(dx, dz);
+    }
+  }
+
+  private isBossInFrontAttackCone(maxRange: number): boolean {
+    const kb = this.kamleshBoss;
+    const dx = kb.position.x - this.playerPos.x;
+    const dz = kb.position.z - this.playerPos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > maxRange || dist < 0.05) return dist <= maxRange;
+    const fwdX = Math.sin(this.playerYaw);
+    const fwdZ = Math.cos(this.playerYaw);
+    const dot = (dx / dist) * fwdX + (dz / dist) * fwdZ;
+    return dot >= 0.32;
+  }
+
+  private canExecuteBossFinisher(): boolean {
+    if (!this.isFinalBossBrawlActive() || this.kamleshBoss.defeated) return false;
+    const dist = this.kamleshBoss.position.distanceTo(this.playerPos);
+    return this.bossPostureState === 'staggered' && dist <= 3.4;
+  }
+
+  public toggleTargetLock(): void {
+    if (!this.isFinalBossBrawlActive()) return;
+    this.isLockedOn = !this.isLockedOn;
+    this.addToast(this.isLockedOn ? 'Target Locked: Mr. Kamlesh' : 'Target Lock Released', 'info');
+    this.emitHud();
+  }
+
+  public setBlocking(active: boolean): void {
+    if (!this.isFinalBossBrawlActive()) return;
+    if (active && !this.isBlocking) {
+      this.blockJustPressedTimer = 0.34;
+    }
+    this.isBlocking = active;
+    this.emitHud();
+  }
+
+  public triggerLightPunch(): void {
+    if (!this.isFinalBossBrawlActive() || this.meleeCooldown > 0 || this.dodgeTimer > 0) return;
+    if (this.stamina < 8) return;
+    this.sound.init();
+    this.isBlocking = false;
+    this.stamina = Math.max(0, this.stamina - 8);
+    this.faceTargetDuringAttack();
+
+    this.meleeComboStep = (this.meleeComboStep % 3) + 1;
+    this.meleeComboResetTimer = 0.95;
+    this.meleeCooldown = this.meleeComboStep === 3 ? 0.38 : 0.25;
+    this.playerAttackAnim =
+      this.meleeComboStep === 1 ? 'punch_left' : this.meleeComboStep === 2 ? 'punch_right' : 'punch_heavy';
+    this.playerAttackAnimTimer = 0.26;
+    this.playerLungeVel.set(Math.sin(this.playerYaw) * 5.2, 0, Math.cos(this.playerYaw) * 5.2);
+    this.playerLungeTimer = 0.12;
+    this.sound.playPunchLight(this.meleeComboStep);
+
+    const kb = this.kamleshBoss;
+    if (this.isBossInFrontAttackCone(2.85)) {
+      const evadeBonus = this.evadeCounterBuffTimer > 0 ? 1.45 : 1.0;
+      this.evadeCounterBuffTimer = 0;
+
+      if (this.bossPostureState === 'dodging') {
+        this.addToast('Kamlesh weaved past your punch!', 'info');
+      } else if (this.bossPostureState === 'blocking') {
+        this.sound.playBlockClank();
+        this.bossStamina = Math.max(0, this.bossStamina - 12);
+        this.bossLightHitsBlocked++;
+        kb.hp = Math.max(1, kb.hp - 6);
+        this.spawnBurst(kb.position.clone().add(new THREE.Vector3(0, 1.3, 0)), 8, 3);
+        if (kb.bossPhase >= 2 && this.bossLightHitsBlocked >= 3) {
+          this.bossLightHitsBlocked = 0;
+          this.bossBlockTimer = 0;
+          this.bossPostureState = 'aggressive';
+          this.bossAttackWindup = 0.22;
+          this.bossPendingAttackKind = 'jab';
+          this.bossTelegraphText = 'BOSS COUNTER!';
+        } else {
+          this.addToast('Blocked! Shatter Kamlesh’s guard with Heavy [F] or Grab [G]!', 'info');
+        }
+      } else {
+        const baseDmg = this.meleeComboStep === 3 ? 42 : this.meleeComboStep === 2 ? 28 : 24;
+        const dmg = Math.round(baseDmg * evadeBonus);
+        this.meleeComboCount++;
+        this.hitmarkerTimer = 0.16;
+        this.camShakeTrauma = Math.min(1, this.camShakeTrauma + (this.meleeComboStep === 3 ? 0.35 : 0.18));
+        this.bossStamina = Math.max(0, this.bossStamina - (this.meleeComboStep === 3 ? 26 : 16));
+        this.bossLightHitsTaken++;
+
+        // Knockback & environmental reaction
+        const pushForce = this.meleeComboStep === 3 ? 5.2 : 2.2;
+        this.bossKnockbackVel.set(Math.sin(this.playerYaw) * pushForce, 0, Math.cos(this.playerYaw) * pushForce);
+        this.bossKnockbackTimer = 0.16;
+        kb.hitReactTimer = 0.22;
+        this.world.scatterExecPapers(kb.position, this.meleeComboStep === 3 ? 12 : 5, 4.2);
+        if (this.meleeComboStep === 3) {
+          const hitProps = this.world.impactExecPropsNear(kb.position, 1.4, this.bossKnockbackVel);
+          if (hitProps > 0) this.sound.playFurnitureCrash();
+        }
+
+        // Phase 1/2 smart defensive AI trigger after sustained light hits
+        if (this.bossLightHitsTaken >= 3 && kb.bossPhase >= 1 && this.bossPostureState !== 'staggered') {
+          this.bossLightHitsTaken = 0;
+          if (kb.bossPhase >= 2 && Math.random() < 0.45 && this.bossStamina > 25) {
+            this.bossPostureState = 'dodging';
+            this.bossStamina -= 18;
+            this.bossBlockTimer = 0.42;
+            const sideSign = Math.random() > 0.5 ? 1 : -1;
+            this.bossKnockbackVel.set(
+              Math.cos(this.playerYaw) * sideSign * 6.8,
+              0,
+              -Math.sin(this.playerYaw) * sideSign * 6.8,
+            );
+            this.bossKnockbackTimer = 0.24;
+          } else {
+            this.bossPostureState = 'blocking';
+            this.bossBlockTimer = 1.65;
+            this.bossLightHitsBlocked = 0;
+          }
+        }
+
+        this.applyBossMeleeDamage(dmg, this.meleeComboStep === 3, `Combo Strike ${this.meleeComboStep}`);
+      }
+    }
+    this.emitHud();
+  }
+
+  public triggerHeavyPunch(): void {
+    if (!this.isFinalBossBrawlActive() || this.meleeCooldown > 0 || this.dodgeTimer > 0) return;
+    if (this.stamina < 20) {
+      this.addToast('Low Stamina!', 'warning');
+      return;
+    }
+    this.sound.init();
+    this.isBlocking = false;
+    this.stamina = Math.max(0, this.stamina - 20);
+    this.faceTargetDuringAttack();
+    this.meleeCooldown = 0.56;
+    this.meleeComboResetTimer = 1.05;
+    this.playerAttackAnim = 'punch_heavy';
+    this.playerAttackAnimTimer = 0.36;
+    this.playerLungeVel.set(Math.sin(this.playerYaw) * 7.2, 0, Math.cos(this.playerYaw) * 7.2);
+    this.playerLungeTimer = 0.16;
+    this.sound.playPunchHeavy();
+
+    const kb = this.kamleshBoss;
+    if (this.isBossInFrontAttackCone(3.1)) {
+      // In Phase 2+, Kamlesh may actively dodge a frontal heavy if he has plenty of stamina and isn't staggered
+      if (
+        kb.bossPhase >= 2 &&
+        this.bossPostureState === 'aggressive' &&
+        this.bossStamina > 55 &&
+        this.bossAttackWindup <= 0 &&
+        Math.random() < 0.35
+      ) {
+        this.bossPostureState = 'dodging';
+        this.bossStamina -= 24;
+        this.bossBlockTimer = 0.45;
+        const sideSign = Math.random() > 0.5 ? 1 : -1;
+        this.bossKnockbackVel.set(
+          Math.cos(this.playerYaw) * sideSign * 7.5,
+          0,
+          -Math.sin(this.playerYaw) * sideSign * 7.5,
+        );
+        this.bossKnockbackTimer = 0.24;
+        this.addToast('Kamlesh sidestepped your Heavy Strike!', 'warning');
+        this.emitHud();
+        return;
+      }
+
+      const wasBlocking = this.bossPostureState === 'blocking';
+      const evadeBonus = this.evadeCounterBuffTimer > 0 ? 1.45 : 1.0;
+      this.evadeCounterBuffTimer = 0;
+      const dmg = Math.round((wasBlocking ? 78 : 66) * evadeBonus);
+      this.meleeComboCount++;
+      this.hitmarkerTimer = 0.22;
+      this.camShakeTrauma = Math.min(1, this.camShakeTrauma + 0.55);
+      this.bossStamina = Math.max(0, this.bossStamina - (wasBlocking ? 60 : 42));
+      this.bossKnockbackVel.set(Math.sin(this.playerYaw) * 8.2, 0, Math.cos(this.playerYaw) * 8.2);
+      this.bossKnockbackTimer = 0.24;
+      kb.hitReactTimer = 0.36;
+
+      this.world.scatterExecPapers(kb.position, 18, 5.4);
+      const propsHit = this.world.impactExecPropsNear(kb.position, 1.9, this.bossKnockbackVel);
+      if (propsHit > 0) {
+        this.sound.playFurnitureCrash();
+        this.envDamagePct = Math.min(100, this.envDamagePct + propsHit * 10);
+      }
+
+      if (wasBlocking || this.bossStamina <= 0) {
+        this.bossPostureState = 'staggered';
+        this.bossStaggerTimer = 2.6;
+        this.bossBlockTimer = 0;
+        this.bossAttackWindup = 0;
+        this.bossPendingAttackKind = null;
+        this.bossTelegraphText = null;
+        this.slowMoTimer = 0.42;
+        this.slowMoScale = 0.32;
+        this.sound.playSlowMoEnter();
+        this.addToast('GUARD SHATTERED! Press [E] Finisher or [G] Grab Slam!', 'success');
+      }
+
+      this.applyBossMeleeDamage(dmg, true, 'Heavy Haymaker');
+    }
+    this.emitHud();
+  }
+
+  public triggerGrabSlam(): void {
+    if (!this.isFinalBossBrawlActive() || this.grabCooldown > 0 || this.dodgeTimer > 0) return;
+    if (this.stamina < 24) {
+      this.addToast('Not enough Stamina to Grab!', 'warning');
+      return;
+    }
+    this.sound.init();
+    this.faceTargetDuringAttack();
+    this.grabCooldown = 1.9;
+    this.meleeCooldown = 0.52;
+    this.stamina = Math.max(0, this.stamina - 24);
+    this.isBlocking = false;
+    this.playerAttackAnim = 'grab_slam';
+    this.playerAttackAnimTimer = 0.48;
+
+    const kb = this.kamleshBoss;
+    if (!this.isBossInFrontAttackCone(2.9)) {
+      this.sound.playMeleeStrike();
+      this.addToast('Grab Missed — get closer!', 'info');
+      this.emitHud();
+      return;
+    }
+
+    // Cannot grab through Phase 3 crimson rush
+    if (this.bossPendingAttackKind === 'rush_flurry' || this.bossPendingAttackKind === 'heavy_unblockable') {
+      this.sound.playBlockClank();
+      this.addToast('Cannot grab during Kamlesh’s Unblockable Charge — Dodge [Space]!', 'warning');
+      this.emitHud();
+      return;
+    }
+
+    this.sound.playGrabSlam();
+    this.sound.playFurnitureCrash();
+    this.slowMoTimer = 0.45;
+    this.slowMoScale = 0.34;
+    this.camShakeTrauma = 0.78;
+    this.meleeComboCount += 2;
+    this.hitmarkerTimer = 0.26;
+    this.bossStamina = Math.max(0, this.bossStamina - 48);
+    this.bossBlockTimer = 0;
+    this.bossAttackWindup = 0;
+    this.bossPendingAttackKind = null;
+    this.bossTelegraphText = null;
+    kb.hitReactTimer = 0.48;
+
+    const throwDirX = Math.sin(this.playerYaw);
+    const throwDirZ = Math.cos(this.playerYaw);
+    this.bossKnockbackVel.set(throwDirX * 10.5, 0, throwDirZ * 10.5);
+    this.bossKnockbackTimer = 0.32;
+    this.world.scatterExecPapers(kb.position, 26, 6.4);
+    const hitProps = this.world.impactExecPropsNear(
+      kb.position.clone().add(new THREE.Vector3(throwDirX * 1.4, 0, throwDirZ * 1.4)),
+      2.4,
+      this.bossKnockbackVel,
+    );
+    this.envDamagePct = Math.min(100, this.envDamagePct + 12 + hitProps * 10);
+
+    // Damage nearby Floor 19 destructible glass/crates if thrown near them!
+    for (const prop of this.world.destructibles) {
+      if (!prop.broken && prop.floor === 19 && prop.position.distanceTo(kb.position) < 3.4) {
+        this.damageDestructible(prop, 60);
+      }
+    }
+
+    this.addToast('EXECUTIVE SLAM! Kamlesh crashed into office furniture!', 'combat');
+    this.applyBossMeleeDamage(88, true, 'Executive Slam');
+    this.emitHud();
+  }
+
+  public triggerContextualFinisher(): void {
+    if (!this.canExecuteBossFinisher()) return;
+    this.sound.init();
+    this.faceTargetDuringAttack();
+    this.finisherCinematicTimer = 0.92;
+    this.slowMoTimer = 0.92;
+    this.slowMoScale = 0.28;
+    this.camShakeTrauma = 0.85;
+    this.isBlocking = false;
+    this.meleeCooldown = 1.0;
+    this.playerAttackAnim = 'finisher_execute';
+    this.playerAttackAnimTimer = 0.9;
+    this.bossAnimOverride = 'finisher_receive';
+    this.bossAnimTimer = 0.85;
+    this.bossPostureState = 'aggressive';
+    this.bossStaggerTimer = 0;
+    this.bossStamina = 65;
+
+    this.sound.playSlowMoEnter();
+    this.sound.playPunchHeavy();
+    this.world.scatterExecPapers(this.kamleshBoss.position, 30, 6.8);
+    this.world.impactExecPropsNear(this.kamleshBoss.position, 2.5, new THREE.Vector3(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw)));
+    this.envDamagePct = Math.min(100, this.envDamagePct + 16);
+    this.meleeComboCount += 3;
+    this.addToast('CINEMATIC FINISHER!', 'success');
+    this.applyBossMeleeDamage(145, true, 'Finisher Takedown');
+    this.emitHud();
+  }
+
+  private applyBossMeleeDamage(dmg: number, heavy: boolean, moveLabel: string): void {
+    const kb = this.kamleshBoss;
+    if (kb.defeated) return;
+    kb.hp = Math.max(0, kb.hp - dmg);
+    this.sound.playHitmarker(heavy);
+    this.spawnBurst(kb.position.clone().add(new THREE.Vector3(0, 1.35, 0)), heavy ? 22 : 12, heavy ? 5 : 3);
+
+    // Phase Transitions: Phase 2 at 65% HP (780 HP), Phase 3 at 30% HP (360 HP)
+    if (kb.hp > 0 && kb.hp <= kb.maxHp * 0.65 && kb.bossPhase === 1) {
+      kb.bossPhase = 2;
+      kb.speed = 3.9;
+      this.bossStamina = 100;
+      this.bossPostureState = 'aggressive';
+      this.slowMoTimer = 0.55;
+      this.slowMoScale = 0.34;
+      this.camShakeTrauma = 0.72;
+      this.sound.playBossRoar();
+      this.world.scatterExecPapers(kb.position, 28, 6.5);
+      this.envDamagePct = Math.max(this.envDamagePct, 45);
+      this.addToast('PHASE 2: Kamlesh adapts! Faster combos, weaving dodges & counter-strikes!', 'warning');
+    } else if (kb.hp > 0 && kb.hp <= kb.maxHp * 0.3 && kb.bossPhase === 2) {
+      kb.bossPhase = 3;
+      kb.speed = 4.65;
+      this.bossStamina = 100;
+      this.bossPostureState = 'enraged';
+      this.slowMoTimer = 0.65;
+      this.slowMoScale = 0.3;
+      this.camShakeTrauma = 0.88;
+      this.sound.playBossRoar();
+      this.world.scatterExecPapers(kb.position, 36, 7.2);
+      this.world.impactExecPropsNear(kb.position, 3.2, new THREE.Vector3(1, 0, -1));
+      this.envDamagePct = Math.max(this.envDamagePct, 78);
+      this.addToast('FINAL PHASE 3: Kamlesh is desperate! Watch for CRIMSON RUSH & Unblockable Slams!', 'warning');
+    }
+
+    if (kb.hp <= 0) {
+      this.pushKillFeed('Supriti', moveLabel, kb.name, true);
+      this.startFinalBossTakedownSequence();
+    }
+  }
+
+  private startFinalBossTakedownSequence(): void {
+    const kb = this.kamleshBoss;
+    kb.hp = 0;
+    kb.defeated = true;
+    this.enemiesDefeated++;
+    this.score += 2000;
+    this.envDamagePct = 100;
+    this.isBlocking = false;
+    this.bossAttackWindup = 0;
+    this.bossPendingAttackKind = null;
+    this.bossTelegraphText = null;
+    this.finalTakedownTimer = 2.6;
+    this.lastTakedownBeat = 0;
+    this.slowMoTimer = 1.65;
+    this.slowMoScale = 0.3;
+    this.camShakeTrauma = 0.95;
+
+    this.sound.playSlowMoEnter();
+    this.sound.playPunchHeavy();
+    this.world.scatterExecPapers(kb.position, 48, 7.8);
+    this.world.impactExecPropsNear(kb.position, 4.5, new THREE.Vector3(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw)));
+    this.addToast('FINAL TAKEDOWN!', 'success');
     this.emitHud();
   }
 
@@ -2129,52 +2763,77 @@ export class GameEngine {
 
   private tick = (): void => {
     if (this.disposed) return;
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const rawDt = Math.min(this.clock.getDelta(), 0.05);
+    const timeScale = this.slowMoTimer > 0 ? this.slowMoScale : 1.0;
+    const dt = rawDt * timeScale;
 
     if (this.mode === 'menu') {
-      this.updateMenuCamera(dt);
-      this.updateParticlesAndTracers(dt);
+      this.updateMenuCamera(rawDt);
+      this.updateParticlesAndTracers(rawDt);
     } else if (this.mode === 'playing') {
       if (this.settings.autoCycleTime) {
         this.timeHours = (this.timeHours + dt * 0.18) % 24;
         this.applyTimeAndWeatherVisuals();
       }
       this.pollGamepad(dt);
-      this.updateTimers(dt);
-      if (
-        this.isPointerDown &&
-        !this.activeVehicle &&
-        !this.elevatorRide &&
-        this.activeWeapon === 'rifle' &&
-        !this.pointerDragMoved
-      ) {
-        this.firePlayerWeapon(this.settings.viewMode === 'fps' || this.pointerLocked);
+      this.updateTimers(rawDt, dt);
+      if (this.finalTakedownTimer > 0) {
+        this.updateFinalBossTakedownSequence(dt, rawDt);
+        this.world.updateExecOfficeFX(dt);
+        this.updateParticlesAndTracers(dt);
+      } else {
+        if (
+          this.isPointerDown &&
+          !this.activeVehicle &&
+          !this.elevatorRide &&
+          !this.isFinalBossBrawlActive() &&
+          this.activeWeapon === 'rifle' &&
+          !this.pointerDragMoved
+        ) {
+          this.firePlayerWeapon(this.settings.viewMode === 'fps' || this.pointerLocked);
+        }
+        this.updateCinematicElevator(dt);
+        if (this.activeVehicle) {
+          this.updateDriving(dt);
+        } else if (!this.elevatorRide) {
+          this.updatePlayerMovement(dt);
+        }
+        this.updateSlidingDoors(dt);
+        this.updateWaveManager(dt);
+        this.updateEnemiesAI(dt);
+        this.updateShockwave(dt);
+        this.updatePickups(dt);
+        this.updateObjectiveBeacons(dt);
+        this.updateOverShoulderCamera(rawDt);
+        this.updateParticlesAndTracers(dt);
+        if (this.playerFloor === 19) {
+          this.world.updateExecOfficeFX(dt);
+          if (this.isFinalBossBrawlActive()) {
+            this.brawlTime += rawDt;
+            this.world.setExecBossLight(this.kamleshBoss.bossPhase, this.brawlTime, false);
+          }
+        }
+        this.checkZoneObjectives();
       }
-      this.updateCinematicElevator(dt);
-      if (this.activeVehicle) {
-        this.updateDriving(dt);
-      } else if (!this.elevatorRide) {
-        this.updatePlayerMovement(dt);
-      }
-      this.updateSlidingDoors(dt);
-      this.updateWaveManager(dt);
-      this.updateEnemiesAI(dt);
-      this.updateShockwave(dt);
-      this.updatePickups(dt);
-      this.updateObjectiveBeacons(dt);
-      this.updateOverShoulderCamera(dt);
-      this.updateParticlesAndTracers(dt);
-      this.checkZoneObjectives();
     } else if (this.mode === 'cutscene') {
-      this.pollGamepad(dt);
-      this.updateCutsceneCamera(dt);
-      this.updateCutsceneActors(dt);
-      this.updateParticlesAndTracers(dt);
+      this.pollGamepad(rawDt);
+      this.updateCutsceneCamera(rawDt);
+      this.updateCutsceneActors(rawDt);
+      this.updateParticlesAndTracers(rawDt);
+      if (this.playerFloor === 19) {
+        this.world.updateExecOfficeFX(rawDt);
+        if (this.postFightExhaustedMode) {
+          this.brawlTime += rawDt;
+          this.world.setExecBossLight(1, this.brawlTime, true);
+        }
+      }
     } else {
       this.corridorChevrons.forEach((c) => {
         c.visible = false;
       });
     }
+
+    this.updateHeroCharacterLights();
 
     if (this.playerFloor !== this.lastLitFloor) {
       this.lastLitFloor = this.playerFloor;
@@ -2187,7 +2846,7 @@ export class GameEngine {
       this.renderer.render(this.scene, this.camera);
     }
 
-    this.hudSyncTimer += dt;
+    this.hudSyncTimer += rawDt;
     if (this.hudSyncTimer >= 0.033) {
       this.hudSyncTimer = 0;
       this.emitHud();
@@ -2217,18 +2876,52 @@ export class GameEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
-  private updateTimers(dt: number): void {
+  private updateTimers(rawDt: number, dt: number): void {
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
+      if (this.slowMoTimer <= 0) this.slowMoScale = 1.0;
+    }
+    if (this.camShakeTrauma > 0) {
+      this.camShakeTrauma = Math.max(0, this.camShakeTrauma - rawDt * 2.4);
+    }
+    if (this.blockJustPressedTimer > 0) {
+      this.blockJustPressedTimer = Math.max(0, this.blockJustPressedTimer - rawDt);
+    }
+    if (this.evadeCounterBuffTimer > 0) {
+      this.evadeCounterBuffTimer = Math.max(0, this.evadeCounterBuffTimer - dt);
+    }
+    if (this.grabCooldown > 0) {
+      this.grabCooldown = Math.max(0, this.grabCooldown - dt);
+    }
+    if (this.finisherCinematicTimer > 0) {
+      this.finisherCinematicTimer = Math.max(0, this.finisherCinematicTimer - rawDt);
+    }
+    if (this.playerAttackAnimTimer > 0) {
+      this.playerAttackAnimTimer = Math.max(0, this.playerAttackAnimTimer - dt);
+      if (this.playerAttackAnimTimer <= 0) this.playerAttackAnim = null;
+    }
+    if (this.meleeComboResetTimer > 0) {
+      this.meleeComboResetTimer = Math.max(0, this.meleeComboResetTimer - dt);
+      if (this.meleeComboResetTimer <= 0) {
+        this.meleeComboStep = 0;
+        this.meleeComboCount = 0;
+      }
+    }
+    if (this.bossAnimTimer > 0) {
+      this.bossAnimTimer = Math.max(0, this.bossAnimTimer - dt);
+      if (this.bossAnimTimer <= 0) this.bossAnimOverride = null;
+    }
     if (this.shootCooldown > 0) this.shootCooldown = Math.max(0, this.shootCooldown - dt);
     if (this.shootAnimTimer > 0) this.shootAnimTimer = Math.max(0, this.shootAnimTimer - dt);
     if (this.meleeCooldown > 0) this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
     if (this.meleeAnimTimer > 0) this.meleeAnimTimer = Math.max(0, this.meleeAnimTimer - dt);
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
-    if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
-    if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 2.8);
+    if (this.hitmarkerTimer > 0) this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - rawDt);
+    if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - rawDt * 2.8);
     if (this.crosshairSpread > 0) this.crosshairSpread = Math.max(0, this.crosshairSpread - dt * 2.6);
     if (this.weaponSwitchTimer > 0) this.weaponSwitchTimer = Math.max(0, this.weaponSwitchTimer - dt);
     if (this.manualCamDragCooldown > 0) {
-      this.manualCamDragCooldown = Math.max(0, this.manualCamDragCooldown - dt);
+      this.manualCamDragCooldown = Math.max(0, this.manualCamDragCooldown - rawDt);
     }
     if (this.muzzleLight.intensity > 0) {
       this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - dt * 32);
@@ -2363,18 +3056,108 @@ export class GameEngine {
     }
   }
 
+  private updateFinalBossTakedownSequence(dt: number, rawDt: number): void {
+    this.finalTakedownTimer = Math.max(0, this.finalTakedownTimer - rawDt);
+    const elapsed = 2.6 - this.finalTakedownTimer;
+    const kb = this.kamleshBoss;
+    const f19Y = FLOOR_HEIGHTS[19];
+
+    if (elapsed > 0.7 && this.lastTakedownBeat < 1) {
+      this.lastTakedownBeat = 1;
+      this.sound.playGrabSlam();
+      this.sound.playFurnitureCrash();
+      this.camShakeTrauma = 0.85;
+      this.world.scatterExecPapers(kb.position, 28, 6.2);
+    }
+
+    // Keep Supriti right in front of Kamlesh delivering decisive finisher
+    const dirX = Math.sin(this.playerYaw);
+    const dirZ = Math.cos(this.playerYaw);
+    if (elapsed < 1.2) {
+      kb.position.x = THREE.MathUtils.clamp(kb.position.x + dirX * 2.1 * dt, -12.4, 12.4);
+      kb.position.z = THREE.MathUtils.clamp(kb.position.z + dirZ * 2.1 * dt, -12.4, 10.4);
+      kb.rig.root.position.copy(kb.position);
+      updateCharacterAnimation(this.playerRig, 'finisher_execute', dt, 'angry');
+      updateCharacterAnimation(kb.rig, 'finisher_receive', dt, 'nervous');
+    } else {
+      updateCharacterAnimation(this.playerRig, 'exhausted', rawDt, 'exhausted');
+      updateCharacterAnimation(kb.rig, 'downed', rawDt);
+    }
+
+    // Orbit cinematic close-up camera clamped safely inside Floor 19 walls
+    const angle = this.playerYaw + 1.1 + elapsed * 0.45;
+    const lookX = THREE.MathUtils.clamp((this.playerPos.x + kb.position.x) * 0.5, -11.5, 11.5);
+    const lookZ = THREE.MathUtils.clamp((this.playerPos.z + kb.position.z) * 0.5, -11.5, 9.5);
+    _v1.set(lookX, f19Y + 1.15, lookZ);
+    _v2.set(
+      THREE.MathUtils.clamp(lookX + Math.sin(angle) * 3.8, -13.2, 13.2),
+      f19Y + 1.85,
+      THREE.MathUtils.clamp(lookZ + Math.cos(angle) * 3.8, -13.2, 11.2),
+    );
+    this.currentCamPos.lerp(_v2, 1 - Math.exp(-8 * rawDt));
+    this.currentCamLook.lerp(_v1, 1 - Math.exp(-10 * rawDt));
+    this.camera.position.copy(this.currentCamPos);
+    this.camera.lookAt(this.currentCamLook);
+
+    if (this.finalTakedownTimer <= 0) {
+      this.postFightExhaustedMode = true;
+      this.sound.playExhaustedBreath();
+      this.world.setExecBossLight(1, this.brawlTime, true);
+      this.startCutscene(
+        [
+          {
+            speaker: 'Supriti',
+            role: 'Standing Exhausted · Executive Office',
+            text: 'It’s over... Every impossible deadline, every threat, every locked door... finished.',
+            cameraPreset: 'exec_exhausted',
+            mood: 'exhausted',
+          },
+          {
+            speaker: 'Supriti',
+            role: 'Executive Suite Ruins',
+            text: 'Look around this room, Kamlesh. Your empire of fear didn’t break me—it broke itself.',
+            cameraPreset: 'wide_office',
+            mood: 'determined',
+          },
+          {
+            speaker: 'Supriti',
+            role: 'Final Reckoning',
+            text: 'Now I take the truth out into the storm and walk away free.',
+            cameraPreset: 'exec_exhausted',
+            mood: 'triumph',
+          },
+        ],
+        () => {
+          this.activeChallenge = 'm5_ending_choice';
+          this.setMode('challenge');
+        },
+      );
+    }
+  }
+
   private updatePlayerMovement(dt: number): void {
-    // Dodge Roll Burst
+    const brawlActive = this.isFinalBossBrawlActive();
+
+    // Root-motion attack lunge impulse during hand-to-hand brawl
+    if (this.playerLungeTimer > 0) {
+      this.playerLungeTimer = Math.max(0, this.playerLungeTimer - dt);
+      const lx = this.playerPos.x + this.playerLungeVel.x * dt;
+      const lz = this.playerPos.z + this.playerLungeVel.z * dt;
+      if (!this.collidesAt(lx, this.playerPos.z, this.playerFloor, 0.42)) this.playerPos.x = lx;
+      if (!this.collidesAt(this.playerPos.x, lz, this.playerFloor, 0.42)) this.playerPos.z = lz;
+    }
+
+    // Dodge Roll / Evade Dash Burst
     if (this.dodgeTimer > 0) {
       this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
-      const rollSpeed = 10.2;
+      const rollSpeed = brawlActive ? 11.4 : 10.2;
       const nx = this.playerPos.x + this.dodgeDir.x * rollSpeed * dt;
       const nz = this.playerPos.z + this.dodgeDir.z * rollSpeed * dt;
       if (!this.collidesAt(nx, this.playerPos.z, this.playerFloor, 0.42)) this.playerPos.x = nx;
       if (!this.collidesAt(this.playerPos.x, nz, this.playerFloor, 0.42)) this.playerPos.z = nz;
       this.playerRig.root.position.copy(this.playerPos);
       this.playerRig.root.rotation.y = this.playerYaw;
-      updateCharacterAnimation(this.playerRig, 'dodge_roll', dt);
+      updateCharacterAnimation(this.playerRig, 'dodge_roll', dt, 'determined');
       return;
     }
 
@@ -2388,7 +3171,7 @@ export class GameEngine {
     const arrowSteer =
       (this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('ArrowLeft') ? 1 : 0);
     const isCsStrafeMode =
-      this.settings.viewMode === 'fps' || this.pointerLocked || this.isAiming;
+      brawlActive || this.settings.viewMode === 'fps' || this.pointerLocked || this.isAiming;
     const isSteerTurn = isCsStrafeMode ? arrowSteer !== 0 : Math.abs(moveX) > 0.08;
     const isMoving = Math.abs(moveX) > 0.05 || Math.abs(moveZ) > 0.05;
     this.isMovingNow = isMoving;
@@ -2396,20 +3179,47 @@ export class GameEngine {
       (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.gpSprint) &&
       !this.isCrouching &&
       !this.isAiming &&
+      !this.isBlocking &&
       this.stamina > 5;
     this.isSprintingNow = wantsSprint && isMoving;
 
     if (this.isSprintingNow) {
-      this.stamina = Math.max(0, this.stamina - dt * 22);
+      this.stamina = Math.max(0, this.stamina - dt * 20);
+    } else if (!this.isBlocking) {
+      this.stamina = Math.min(100, this.stamina + dt * (brawlActive ? 24 : 18));
     } else {
-      this.stamina = Math.min(100, this.stamina + dt * 18);
+      this.stamina = Math.min(100, this.stamina + dt * 6);
     }
 
-    const baseSpeed = this.isCrouching ? 2.9 : this.isAiming ? 3.5 : wantsSprint ? 7.8 : 5.2;
-    const speed = baseSpeed * (this.activeWeapon === 'knife' ? 1.16 : 1.0);
+    const baseSpeed = this.isBlocking
+      ? 2.8
+      : this.isCrouching
+        ? 2.9
+        : this.isAiming
+          ? 3.5
+          : wantsSprint
+            ? 7.8
+            : brawlActive
+              ? 5.6
+              : 5.2;
+    const speed = baseSpeed * (!brawlActive && this.activeWeapon === 'knife' ? 1.16 : 1.0);
+
+    // Soft Target Lock-On camera assist in Final Mission brawl
+    if (brawlActive && this.isLockedOn && this.manualCamDragCooldown <= 0) {
+      const kb = this.kamleshBoss;
+      const dx = kb.position.x - this.playerPos.x;
+      const dz = kb.position.z - this.playerPos.z;
+      if (Math.hypot(dx, dz) > 0.4) {
+        const desiredCamYaw = Math.atan2(-dx, -dz);
+        let diff = desiredCamYaw - this.camYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.camYaw += diff * Math.min(1, dt * 6.5);
+      }
+    }
 
     if (isMoving) {
-      // Front-direction camera & turn alignment (with authentic CS WASD strafe in FPS / PointerLock)
+      // Front-direction camera & turn alignment (with authentic CS WASD strafe in FPS / PointerLock / Brawl)
       if (isSteerTurn && !this.isAiming && !this.isPointerDown) {
         const turnInput = isCsStrafeMode ? arrowSteer : moveX;
         this.camYaw -= turnInput * 2.35 * dt;
@@ -2418,6 +3228,7 @@ export class GameEngine {
         this.aimScreenX = 50;
         this.aimScreenY = 50;
       } else if (
+        !brawlActive &&
         moveZ > 0.1 &&
         !isSteerTurn &&
         Math.abs(moveX) < 0.08 &&
@@ -2427,8 +3238,6 @@ export class GameEngine {
         this.manualCamDragCooldown <= 0 &&
         this.shootAnimTimer <= 0
       ) {
-        // When walking straight ahead along a corridor/route and a left/right corner angle appears,
-        // smoothly auto-turn toward that corridor direction so movement stays in front!
         const nav = this.resolveNavigationTarget();
         const route = this.computeCorridorPath(this.playerPos.x, this.playerPos.z, nav.x, nav.z);
         const steerPt = route[1] ?? { x: nav.x, z: nav.z };
@@ -2468,12 +3277,10 @@ export class GameEngine {
       let dirX: number;
       let dirZ: number;
       if (isCsStrafeMode) {
-        // Counter-Strike WASD tactical strafing relative to camera facing
         const strafeX = arrowSteer !== 0 && !this.keys.has('KeyA') && !this.keys.has('KeyD') ? 0 : moveX;
         dirX = fwdX * moveZ + rightX * strafeX;
         dirZ = fwdZ * moveZ + rightZ * strafeX;
       } else {
-        // Standard TPS front-direction drive
         const forwardDrive = Math.abs(moveZ) > 0.05 ? (moveZ < 0 ? moveZ * 0.72 : moveZ) : 0.88;
         dirX = fwdX * forwardDrive;
         dirZ = fwdZ * forwardDrive;
@@ -2503,10 +3310,18 @@ export class GameEngine {
       }
     }
 
-    if (this.shootAnimTimer > 0 && this.lastShotYaw !== null && !this.isAiming) {
+    if (brawlActive && this.isLockedOn) {
+      const targetYaw = Math.atan2(
+        this.kamleshBoss.position.x - this.playerPos.x,
+        this.kamleshBoss.position.z - this.playerPos.z,
+      );
+      let yawDiff = targetYaw - this.playerYaw;
+      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      this.playerYaw += yawDiff * Math.min(1, dt * 16);
+    } else if (this.shootAnimTimer > 0 && this.lastShotYaw !== null && !this.isAiming) {
       this.playerYaw = this.lastShotYaw;
-    } else {
-      // Keep Supriti always facing cleanly forward in front of the camera
+    } else if (this.playerAttackAnimTimer <= 0) {
       const targetYaw = this.camYaw + Math.PI;
       let yawDiff = targetYaw - this.playerYaw;
       while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
@@ -2520,7 +3335,7 @@ export class GameEngine {
 
     // Cover Spot Check
     this.isInCover = false;
-    if (this.isCrouching) {
+    if (this.isCrouching && !brawlActive) {
       for (const cs of this.world.coverSpots) {
         if (cs.floor === this.playerFloor && Math.hypot(cs.x - this.playerPos.x, cs.z - this.playerPos.z) <= cs.radius) {
           this.isInCover = true;
@@ -2529,15 +3344,17 @@ export class GameEngine {
       }
     }
 
-    let anim: CharacterAnimState = 'idle';
-    if (this.meleeAnimTimer > 0) anim = 'melee';
+    let anim: CharacterAnimState = brawlActive ? 'combat_stance' : 'idle';
+    if (this.playerAttackAnim) anim = this.playerAttackAnim;
+    else if (this.isBlocking) anim = 'block';
+    else if (this.meleeAnimTimer > 0) anim = 'melee';
     else if (this.shootAnimTimer > 0) anim = 'shoot';
     else if (this.isAiming) anim = isMoving ? 'aim_walk' : 'aim_idle';
     else if (this.isInCover && !isMoving) anim = 'cover_crouch';
     else if (isMoving) anim = this.isCrouching ? 'crouch_walk' : wantsSprint ? 'run' : 'walk';
     else if (this.isCrouching) anim = 'crouch_idle';
 
-    updateCharacterAnimation(this.playerRig, anim, dt);
+    updateCharacterAnimation(this.playerRig, anim, dt, brawlActive ? 'determined' : undefined);
   }
 
   private isInsideBuilding(x: number, z: number): boolean {
@@ -2697,7 +3514,7 @@ export class GameEngine {
   }
 
   private updateWaveManager(dt: number): void {
-    if (this.activeVehicle || this.elevatorRide) return;
+    if (this.activeVehicle || this.elevatorRide || this.missionIndex === 4) return;
 
     // Trigger automatic story reinforcement wave on tactical combat floors once patrols drop
     if (
@@ -2854,6 +3671,13 @@ export class GameEngine {
         continue;
       }
       en.rig.root.visible = true;
+
+      // Dedicated 3-Phase Hand-to-Hand Boss AI for Mr. Kamlesh in Mission 5
+      if (en.id === 'f20_kamlesh' && this.missionIndex === 4) {
+        anyAlerted = true;
+        this.updateKamleshMeleeBossAI(dt);
+        continue;
+      }
 
       if (en.hitReactTimer > 0) {
         en.hitReactTimer -= dt;
@@ -3117,6 +3941,277 @@ export class GameEngine {
     if (this.shockwave.radius >= this.shockwave.maxRadius) {
       this.shockwave.active = false;
       this.shockwave.mesh.visible = false;
+    }
+  }
+
+  private updateKamleshMeleeBossAI(dt: number): void {
+    const kb = this.kamleshBoss;
+    const dx = this.playerPos.x - kb.position.x;
+    const dz = this.playerPos.z - kb.position.z;
+    const dist = Math.hypot(dx, dz) || 0.01;
+    const targetYaw = Math.atan2(dx, dz);
+
+    // Apply knockback / dodge displacement safely within Floor 19 office colliders
+    if (this.bossKnockbackTimer > 0) {
+      this.bossKnockbackTimer = Math.max(0, this.bossKnockbackTimer - dt);
+      const kx = THREE.MathUtils.clamp(kb.position.x + this.bossKnockbackVel.x * dt, -12.6, 12.6);
+      const kz = THREE.MathUtils.clamp(kb.position.z + this.bossKnockbackVel.z * dt, -12.6, 10.6);
+      if (!this.collidesAt(kx, kb.position.z, 19, 0.48)) kb.position.x = kx;
+      if (!this.collidesAt(kb.position.x, kz, 19, 0.48)) kb.position.z = kz;
+      this.bossKnockbackVel.multiplyScalar(Math.exp(-6 * dt));
+    }
+
+    // Rotate smoothly toward Supriti unless staggered or mid-dodge
+    if (this.bossPostureState !== 'staggered') {
+      let yd = targetYaw - kb.yaw;
+      while (yd > Math.PI) yd -= Math.PI * 2;
+      while (yd < -Math.PI) yd += Math.PI * 2;
+      kb.yaw += yd * Math.min(1, dt * 11);
+    }
+
+    if (this.bossAnimOverride) {
+      kb.rig.root.position.copy(kb.position);
+      kb.rig.root.rotation.y = kb.yaw;
+      updateCharacterAnimation(kb.rig, this.bossAnimOverride, dt, 'nervous');
+      return;
+    }
+
+    if (kb.hitReactTimer > 0) {
+      kb.hitReactTimer = Math.max(0, kb.hitReactTimer - dt);
+      kb.rig.root.position.copy(kb.position);
+      kb.rig.root.rotation.y = kb.yaw;
+      updateCharacterAnimation(kb.rig, 'hit_react', dt, 'angry');
+      return;
+    }
+
+    // Staggered State (vulnerable to Finisher [E] / Grab [G])
+    if (this.bossPostureState === 'staggered') {
+      this.bossStaggerTimer -= dt;
+      this.bossTelegraphText = 'STAGGERED — [E] FINISHER';
+      if (this.bossStaggerTimer <= 0) {
+        this.bossPostureState = kb.bossPhase === 3 ? 'enraged' : 'aggressive';
+        this.bossStamina = 70;
+        this.bossTelegraphText = null;
+      }
+      kb.rig.root.position.copy(kb.position);
+      kb.rig.root.rotation.y = kb.yaw;
+      updateCharacterAnimation(kb.rig, 'staggered', dt, 'nervous');
+      return;
+    }
+
+    // Blocking / Dodging Timers
+    if (this.bossBlockTimer > 0) {
+      this.bossBlockTimer -= dt;
+      if (this.bossBlockTimer <= 0) {
+        this.bossPostureState = kb.bossPhase === 3 ? 'enraged' : 'aggressive';
+      }
+      kb.rig.root.position.copy(kb.position);
+      kb.rig.root.rotation.y = kb.yaw;
+      updateCharacterAnimation(
+        kb.rig,
+        this.bossPostureState === 'blocking' ? 'block' : 'dodge_roll',
+        dt,
+        'angry',
+      );
+      return;
+    }
+
+    // Boss Stamina Regeneration
+    const staminaRegen = kb.bossPhase === 3 ? 22 : kb.bossPhase === 2 ? 15 : 10;
+    this.bossStamina = Math.min(this.bossMaxStamina, this.bossStamina + dt * staminaRegen);
+
+    // Telegraph & Execute Pending Attack
+    if (this.bossAttackWindup > 0 && this.bossPendingAttackKind) {
+      this.bossAttackWindup -= dt;
+      // Rush forward during crimson rush or heavy attack
+      if (this.bossPendingAttackKind === 'rush_flurry' || this.bossPendingAttackKind === 'heavy_unblockable') {
+        const rushSpd = kb.bossPhase === 3 ? 7.2 : 5.4;
+        const rx = THREE.MathUtils.clamp(kb.position.x + (dx / dist) * rushSpd * dt, -12.6, 12.6);
+        const rz = THREE.MathUtils.clamp(kb.position.z + (dz / dist) * rushSpd * dt, -12.6, 10.6);
+        if (!this.collidesAt(rx, kb.position.z, 19, 0.48)) kb.position.x = rx;
+        if (!this.collidesAt(kb.position.x, rz, 19, 0.48)) kb.position.z = rz;
+      }
+      kb.rig.root.position.copy(kb.position);
+      kb.rig.root.rotation.y = kb.yaw;
+      updateCharacterAnimation(
+        kb.rig,
+        this.bossPendingAttackKind === 'rush_flurry' ? 'boss_rush' : 'punch_heavy',
+        dt,
+        'angry',
+      );
+
+      if (this.bossAttackWindup <= 0) {
+        this.executeBossMeleeAttackHit();
+      }
+      return;
+    }
+
+    // Attack Cooldown & Approach Movement
+    this.bossAttackCooldown = Math.max(0, this.bossAttackCooldown - dt);
+    const desiredCloseRange = 2.15;
+    let bossAnim: CharacterAnimState = 'idle';
+
+    if (dist > desiredCloseRange) {
+      const chaseSpeed = kb.speed * (kb.bossPhase === 3 ? 1.25 : 1.0);
+      const sx = THREE.MathUtils.clamp(kb.position.x + (dx / dist) * chaseSpeed * dt, -12.6, 12.6);
+      const sz = THREE.MathUtils.clamp(kb.position.z + (dz / dist) * chaseSpeed * dt, -12.6, 10.6);
+      if (!this.collidesAt(sx, kb.position.z, 19, 0.48)) kb.position.x = sx;
+      if (!this.collidesAt(kb.position.x, sz, 19, 0.48)) kb.position.z = sz;
+      bossAnim = kb.bossPhase === 3 ? 'boss_rush' : 'run';
+    } else {
+      // Circle strafe slightly in close quarters
+      const px = (-dz / dist) * kb.strafeDir * 1.9 * dt;
+      const pz = (dx / dist) * kb.strafeDir * 1.9 * dt;
+      if (!this.collidesAt(kb.position.x + px, kb.position.z + pz, 19, 0.48)) {
+        kb.position.x += px;
+        kb.position.z += pz;
+        bossAnim = 'walk';
+      } else {
+        kb.strafeDir *= -1;
+      }
+    }
+
+    // Decide next Boss Attack when close & off cooldown
+    if (this.bossAttackCooldown <= 0 && dist <= (kb.bossPhase === 3 ? 4.8 : 3.2)) {
+      if (this.bossStamina < 18) {
+        this.bossPostureState = 'recovering';
+        this.bossAttackCooldown = 1.25;
+        this.bossTelegraphText = 'Boss Recovering Stamina';
+      } else {
+        this.bossPostureState = kb.bossPhase === 3 ? 'enraged' : 'aggressive';
+        if (kb.bossPhase === 1) {
+          if (Math.random() < 0.35 && this.bossStamina >= 28) {
+            this.bossPendingAttackKind = 'heavy_unblockable';
+            this.bossAttackWindup = 0.62;
+            this.bossTelegraphText = 'INCOMING HEAVY HOOK!';
+            this.bossStamina -= 26;
+          } else {
+            this.bossPendingAttackKind = 'jab';
+            this.bossAttackWindup = 0.42;
+            this.bossComboRemaining = Math.random() < 0.45 ? 1 : 0;
+            this.bossTelegraphText = 'INCOMING PUNCH';
+            this.bossStamina -= 16;
+          }
+        } else if (kb.bossPhase === 2) {
+          const r = Math.random();
+          if (r < 0.45) {
+            this.bossPendingAttackKind = 'combo';
+            this.bossAttackWindup = 0.36;
+            this.bossComboRemaining = 2;
+            this.bossTelegraphText = 'FAST 3-HIT COMBO!';
+            this.bossStamina -= 24;
+          } else {
+            this.bossPendingAttackKind = 'heavy_unblockable';
+            this.bossAttackWindup = 0.56;
+            this.bossTelegraphText = 'UNBLOCKABLE OVERHAND!';
+            this.bossStamina -= 30;
+          }
+        } else {
+          // Phase 3: Desperate fierce overdrive attacks
+          if (Math.random() < 0.52) {
+            this.bossPendingAttackKind = 'rush_flurry';
+            this.bossAttackWindup = 0.52;
+            this.bossComboRemaining = 2;
+            this.bossTelegraphText = 'CRIMSON RUSH — DODGE [SPACE]!';
+            this.bossStamina -= 30;
+          } else {
+            this.bossPendingAttackKind = 'combo';
+            this.bossAttackWindup = 0.3;
+            this.bossComboRemaining = 2;
+            this.bossTelegraphText = 'DESPERATE FLURRY!';
+            this.bossStamina -= 22;
+          }
+        }
+      }
+    }
+
+    kb.rig.root.position.copy(kb.position);
+    kb.rig.root.rotation.y = kb.yaw;
+    updateCharacterAnimation(kb.rig, bossAnim, dt, 'angry');
+  }
+
+  private executeBossMeleeAttackHit(): void {
+    const kb = this.kamleshBoss;
+    const kind = this.bossPendingAttackKind;
+    const dist = kb.position.distanceTo(this.playerPos);
+    const isUnblockable = kind === 'heavy_unblockable' || kind === 'rush_flurry';
+
+    this.sound.playPunchHeavy();
+    this.bossAnimOverride = kind === 'heavy_unblockable' ? 'punch_heavy' : this.bossComboRemaining % 2 === 0 ? 'punch_right' : 'punch_left';
+    this.bossAnimTimer = 0.25;
+
+    if (dist <= 2.95) {
+      if (this.dodgeTimer > 0) {
+        // Clean dodge i-frame!
+        this.evadeCounterBuffTimer = 1.6;
+        this.world.scatterExecPapers(this.playerPos, 6, 3.8);
+      } else if (this.isBlocking && !isUnblockable) {
+        if (this.blockJustPressedTimer > 0) {
+          // PERFECT TIMED PARRY COUNTER!
+          this.sound.playParryCounter();
+          this.slowMoTimer = 0.48;
+          this.slowMoScale = 0.28;
+          this.camShakeTrauma = 0.72;
+          this.playerAttackAnim = 'parry_counter';
+          this.playerAttackAnimTimer = 0.38;
+          this.bossComboRemaining = 0;
+          this.bossPendingAttackKind = null;
+          this.bossTelegraphText = null;
+          this.bossPostureState = 'staggered';
+          this.bossStaggerTimer = 2.5;
+          this.bossStamina = 0;
+          this.world.scatterExecPapers(kb.position, 22, 5.8);
+          this.addToast('PERFECT PARRY COUNTER! Press [E] Finisher!', 'success');
+          this.applyBossMeleeDamage(75, true, 'Parry Counter');
+          return;
+        } else {
+          // Standard Guard Block
+          this.sound.playBlockClank();
+          this.stamina = Math.max(0, this.stamina - 14);
+          const chipDmg = kb.bossPhase === 3 ? 5 : 3;
+          this.applyPlayerDamage(chipDmg);
+          this.camShakeTrauma = Math.min(1, this.camShakeTrauma + 0.25);
+        }
+      } else {
+        // Direct Hit on Supriti!
+        const rawDmg =
+          kind === 'heavy_unblockable'
+            ? kb.bossPhase === 3
+              ? 24
+              : 18
+            : kind === 'rush_flurry'
+              ? 16
+              : kb.bossPhase === 2
+                ? 13
+                : 11;
+        this.applyPlayerDamage(rawDmg);
+        this.camShakeTrauma = Math.min(1, this.camShakeTrauma + 0.52);
+        this.world.scatterExecPapers(this.playerPos, 10, 4.5);
+        const hitProp = this.world.impactExecPropsNear(
+          this.playerPos,
+          1.4,
+          new THREE.Vector3(Math.sin(kb.yaw), 0, Math.cos(kb.yaw)),
+        );
+        if (hitProp > 0) {
+          this.sound.playFurnitureCrash();
+          this.envDamagePct = Math.min(100, this.envDamagePct + hitProp * 8);
+        }
+      }
+    }
+
+    // Chain multi-hit boss combos in Phase 1/2/3!
+    if (this.bossComboRemaining > 0) {
+      this.bossComboRemaining--;
+      this.bossAttackWindup = kb.bossPhase === 3 ? 0.24 : 0.3;
+      this.bossTelegraphText = kb.bossPhase === 3 ? 'CHAIN FLURRY!' : 'FOLLOW-UP STRIKE!';
+    } else {
+      this.bossPendingAttackKind = null;
+      this.bossTelegraphText = null;
+      this.bossAttackCooldown = kb.bossPhase === 3 ? 0.72 : kb.bossPhase === 2 ? 1.05 : 1.45;
+      // Occasional Phase 3 shockwave pulse after heavy slam
+      if (kb.bossPhase === 3 && kind === 'heavy_unblockable' && !this.shockwave.active) {
+        this.triggerBossShockwave(kb);
+      }
     }
   }
 
@@ -3407,12 +4502,13 @@ export class GameEngine {
       return;
     }
 
+    const brawlActive = this.isFinalBossBrawlActive();
     const isRooftop = this.playerFloor === 20;
     const inside =
       !isRooftop && !this.activeVehicle && this.isInsideBuilding(this.playerPos.x, this.playerPos.z);
 
-    // First-Person Counter-Strike Mode
-    if (this.settings.viewMode === 'fps' && !this.activeVehicle) {
+    // First-Person Counter-Strike Mode (Disabled during Final Boss Melee Brawl)
+    if (this.settings.viewMode === 'fps' && !this.activeVehicle && !brawlActive) {
       this.playerRig.root.visible = false;
       this.viewmodel.root.visible = true;
       updateFirstPersonViewmodel(this.viewmodel, dt, {
@@ -3453,9 +4549,13 @@ export class GameEngine {
 
     const baseDist = this.activeVehicle
       ? Math.max(6.8, this.settings.cameraDistance + 1.8)
-      : this.isAiming
-        ? 2.65
-        : this.settings.cameraDistance;
+      : this.finisherCinematicTimer > 0
+        ? 3.1
+        : brawlActive
+          ? Math.min(4.2, Math.max(3.4, this.settings.cameraDistance))
+          : this.isAiming
+            ? 2.65
+            : this.settings.cameraDistance;
 
     // Right-shoulder offset puts Supriti neatly left-of-reticle for clear aiming!
     const shoulderOffset = this.activeVehicle ? 0 : this.isAiming ? 0.62 : 0.44;
@@ -3507,10 +4607,33 @@ export class GameEngine {
     const posLambda = obstructed ? 22 : 14;
     this.currentCamPos.lerp(_v2, 1 - Math.exp(-posLambda * dt));
     this.currentCamLook.lerp(_camPivot, 1 - Math.exp(-16 * dt));
-    this.camera.position.copy(this.currentCamPos);
+
+    // Apply decaying camera shake inside clamped Floor bounds so walls are never clipped
+    if (this.camShakeTrauma > 0.01) {
+      const shakeAmt = this.camShakeTrauma * this.camShakeTrauma * 0.16;
+      this.camera.position.set(
+        this.currentCamPos.x + (Math.random() - 0.5) * shakeAmt,
+        this.currentCamPos.y + (Math.random() - 0.5) * shakeAmt,
+        this.currentCamPos.z + (Math.random() - 0.5) * shakeAmt,
+      );
+      if (inside) {
+        const fy = FLOOR_HEIGHTS[this.playerFloor] ?? 0.06;
+        this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, fy + 0.48, fy + 4.35);
+        this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x, -13.5, 13.5);
+        this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z, -13.5, 11.55);
+      }
+    } else {
+      this.camera.position.copy(this.currentCamPos);
+    }
     this.camera.lookAt(this.currentCamLook);
 
-    const targetFov = this.activeVehicle ? 58 + Math.abs(this.activeVehicle.speed) * 0.45 : this.isAiming ? 46 : 58;
+    const targetFov = this.activeVehicle
+      ? 58 + Math.abs(this.activeVehicle.speed) * 0.45
+      : this.finisherCinematicTimer > 0
+        ? 44
+        : this.isAiming
+          ? 46
+          : 58;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 10, dt);
       this.camera.updateProjectionMatrix();
@@ -3535,20 +4658,56 @@ export class GameEngine {
     const line = this.activeCutscene?.[this.cutsceneIndex];
     if (!line) return;
 
-    if (line.cameraPreset === 'rooftop_orbit') {
+    if (line.cameraPreset === 'exec_confrontation') {
+      const midX = (this.playerPos.x + this.kamleshBoss.position.x) * 0.5;
+      const midZ = (this.playerPos.z + this.kamleshBoss.position.z) * 0.5;
+      const fy = FLOOR_HEIGHTS[19];
+      _v1.set(midX, fy + 1.4, midZ);
+      _v2.set(
+        THREE.MathUtils.clamp(midX + 4.4, -13.0, 13.0),
+        fy + 2.1,
+        THREE.MathUtils.clamp(midZ + 2.2, -13.0, 11.0),
+      );
+    } else if (line.cameraPreset === 'exec_exhausted') {
+      const fy = FLOOR_HEIGHTS[19];
+      _v1.copy(this.playerPos).add(new THREE.Vector3(0, 1.35, 0));
+      _v2.set(
+        THREE.MathUtils.clamp(this.playerPos.x + 2.1, -13.0, 13.0),
+        fy + 1.55,
+        THREE.MathUtils.clamp(this.playerPos.z + 2.3, -13.0, 11.0),
+      );
+    } else if (line.cameraPreset === 'wide_office' && this.playerFloor === 19) {
+      const fy = FLOOR_HEIGHTS[19];
+      _v1.set(-2.0, fy + 1.1, -1.5);
+      _v2.set(5.5, fy + 3.4, 7.2);
+    } else if (line.cameraPreset === 'rooftop_orbit') {
       this.rooftopOrbitAngle += dt * 0.25;
       const r = 6.2;
       _v1.set(0, FLOOR_HEIGHTS[20] + 1.5, 0);
       _v2.set(Math.sin(this.rooftopOrbitAngle) * r, FLOOR_HEIGHTS[20] + 2.8, Math.cos(this.rooftopOrbitAngle) * r);
     } else if (line.cameraPreset === 'kamlesh') {
+      const fy = FLOOR_HEIGHTS[this.playerFloor] ?? FLOOR_HEIGHTS[19];
       _v1.copy(this.kamleshBoss.position).add(new THREE.Vector3(0, 1.5, 0));
-      _v2.copy(this.kamleshBoss.position).add(new THREE.Vector3(1.8, 1.85, 2.2));
+      _v2.set(
+        THREE.MathUtils.clamp(this.kamleshBoss.position.x + 1.8, -13.0, 13.0),
+        fy + 1.85,
+        THREE.MathUtils.clamp(this.kamleshBoss.position.z + 2.2, -13.0, 11.0),
+      );
     } else if (line.cameraPreset === 'vikram') {
       _v1.copy(this.vikramBoss.position).add(new THREE.Vector3(0, 1.5, 0));
       _v2.copy(this.vikramBoss.position).add(new THREE.Vector3(1.9, 1.85, 2.3));
     } else {
-      _v1.copy(this.playerPos).add(new THREE.Vector3(0, 1.45, 0));
-      _v2.copy(this.playerPos).add(new THREE.Vector3(2.4, 1.85, 2.8));
+      const fy = FLOOR_HEIGHTS[this.playerFloor] ?? 0.06;
+      const fwdX = Math.sin(this.playerYaw);
+      const fwdZ = Math.cos(this.playerYaw);
+      const rightX = Math.cos(this.playerYaw);
+      const rightZ = -Math.sin(this.playerYaw);
+      _v1.set(this.playerPos.x, this.playerPos.y + 1.52, this.playerPos.z);
+      _v2.set(
+        THREE.MathUtils.clamp(this.playerPos.x + fwdX * 1.75 + rightX * 0.95, -13.0, 13.0),
+        fy + 1.72,
+        THREE.MathUtils.clamp(this.playerPos.z + fwdZ * 1.75 + rightZ * 0.95, -13.0, 11.0),
+      );
     }
 
     this.currentCamPos.lerp(_v2, 1 - Math.exp(-4.5 * dt));
@@ -3558,9 +4717,60 @@ export class GameEngine {
   }
 
   private updateCutsceneActors(dt: number): void {
-    updateCharacterAnimation(this.playerRig, 'talk', dt);
-    updateCharacterAnimation(this.kamleshBoss.rig, 'angry', dt);
-    updateCharacterAnimation(this.vikramBoss.rig, 'angry', dt);
+    const line = this.activeCutscene?.[this.cutsceneIndex];
+    const mood = line?.mood;
+    if (this.postFightExhaustedMode) {
+      updateCharacterAnimation(this.playerRig, 'exhausted', dt, mood ?? 'exhausted');
+      updateCharacterAnimation(this.kamleshBoss.rig, 'downed', dt);
+      return;
+    }
+    const supritiSpeaking = line?.speaker === 'Supriti';
+    const preBossStance = this.missionIndex === 4 && this.playerFloor === 19 && !this.kamleshBoss.defeated;
+    const supritiAnim: CharacterAnimState = supritiSpeaking
+      ? 'talk'
+      : preBossStance
+        ? 'combat_stance'
+        : 'idle';
+    updateCharacterAnimation(this.playerRig, supritiAnim, dt, mood ?? 'determined');
+    updateCharacterAnimation(
+      this.kamleshBoss.rig,
+      this.kamleshBoss.defeated ? 'downed' : 'angry',
+      dt,
+      'angry',
+    );
+    updateCharacterAnimation(this.vikramBoss.rig, 'angry', dt, 'angry');
+  }
+
+  private updateHeroCharacterLights(): void {
+    if (!this.heroFillLight || !this.heroRimLight) return;
+    const activeHeroVisible =
+      this.playerRig?.root.visible &&
+      (this.mode === 'cutscene' || (this.mode === 'playing' && (this.settings.viewMode === 'tps' || this.isFinalBossBrawlActive() || this.finalTakedownTimer > 0)));
+    if (!activeHeroVisible) {
+      this.heroFillLight.intensity = 0;
+      this.heroRimLight.intensity = 0;
+      return;
+    }
+
+    const fwdX = Math.sin(this.playerYaw);
+    const fwdZ = Math.cos(this.playerYaw);
+    const rightX = Math.cos(this.playerYaw);
+    const rightZ = -Math.sin(this.playerYaw);
+
+    this.heroFillLight.position.set(
+      this.playerPos.x + fwdX * 1.15 + rightX * 0.65,
+      this.playerPos.y + 1.82,
+      this.playerPos.z + fwdZ * 1.15 + rightZ * 0.65,
+    );
+    this.heroRimLight.position.set(
+      this.playerPos.x - fwdX * 1.05 - rightX * 0.7,
+      this.playerPos.y + 2.02,
+      this.playerPos.z - fwdZ * 1.05 - rightZ * 0.7,
+    );
+
+    const isCutscene = this.mode === 'cutscene' || this.finalTakedownTimer > 0;
+    this.heroFillLight.intensity = isCutscene ? 1.55 : 0.75;
+    this.heroRimLight.intensity = isCutscene ? 1.15 : 0.6;
   }
 
   private updateParticlesAndTracers(dt: number): void {
@@ -3747,6 +4957,7 @@ export class GameEngine {
     const activeBoss = this.enemies.find(
       (e) => e.isBoss && !e.defeated && e.floor === this.playerFloor,
     );
+    const brawlActive = this.isFinalBossBrawlActive();
     if (activeBoss) {
       boss = {
         name: activeBoss.name,
@@ -3754,7 +4965,26 @@ export class GameEngine {
         hp: Math.round(activeBoss.hp),
         maxHp: activeBoss.maxHp,
         phase: activeBoss.bossPhase,
+        stamina: brawlActive ? Math.round(this.bossStamina) : undefined,
+        maxStamina: brawlActive ? this.bossMaxStamina : undefined,
+        postureState: brawlActive ? this.bossPostureState : undefined,
+        telegraphText: brawlActive ? this.bossTelegraphText : null,
+        envDamagePct: brawlActive ? Math.round(this.envDamagePct) : undefined,
       };
+    }
+
+    // Project Mr. Kamlesh lock-on reticle position onto screen
+    let bossTargetScreen: { x: number; y: number; visible: boolean } | null = null;
+    if (brawlActive && this.isLockedOn && !this.kamleshBoss.defeated) {
+      _v3.copy(this.kamleshBoss.position).add(new THREE.Vector3(0, 1.35, 0));
+      _v3.project(this.camera);
+      if (_v3.z < 1) {
+        bossTargetScreen = {
+          x: THREE.MathUtils.clamp((_v3.x * 0.5 + 0.5) * 100, 6, 94),
+          y: THREE.MathUtils.clamp((-_v3.y * 0.5 + 0.5) * 100, 8, 92),
+          visible: true,
+        };
+      }
     }
 
     const blips: MinimapBlip[] = [
@@ -3822,6 +5052,12 @@ export class GameEngine {
       (e) => !e.defeated && e.floor === this.playerFloor,
     ).length;
 
+    const finisherReady = this.canExecuteBossFinisher();
+    const grabReady =
+      brawlActive &&
+      this.grabCooldown <= 0 &&
+      this.kamleshBoss.position.distanceTo(this.playerPos) <= 2.9;
+
     this.onHudUpdate({
       mode: this.mode,
       characterId: this.playerCharacterId,
@@ -3882,7 +5118,7 @@ export class GameEngine {
       toasts: this.toasts,
       score: this.score,
       isSoftwareRenderer: this.isSoftwareGl,
-      viewMode: this.settings.viewMode,
+      viewMode: brawlActive ? 'tps' : this.settings.viewMode,
       activeWeapon: this.activeWeapon,
       weaponName: this.getActiveWeaponName(),
       rifleAmmoInMag: this.rifleAmmoInMag,
@@ -3893,6 +5129,15 @@ export class GameEngine {
       pointerLocked: this.pointerLocked,
       floorHostilesRemaining,
       killFeed: this.killFeed,
+      meleeBrawlMode: brawlActive,
+      meleeComboCount: this.meleeComboCount,
+      meleeComboStep: this.meleeComboStep,
+      isBlocking: this.isBlocking,
+      counterWindowActive: this.evadeCounterBuffTimer > 0,
+      isLockedOn: this.isLockedOn,
+      finisherReady,
+      grabReady,
+      bossTargetScreen,
     });
   }
 

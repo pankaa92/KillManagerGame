@@ -5,10 +5,12 @@ import {
   ChevronUp,
   Crosshair,
   Eye,
+  Flame,
   Gauge,
   Hand,
   HelpCircle,
   KeyRound,
+  Lock,
   MapPin,
   Pause,
   Plus,
@@ -17,8 +19,10 @@ import {
   ShieldAlert,
   Skull,
   Swords,
+  Unlock,
   Wind,
   X,
+  Zap,
 } from 'lucide-react';
 import { HUDState, WeaponSlotId } from '../game/types';
 
@@ -30,6 +34,11 @@ interface GameHUDProps {
   onFire: () => void;
   onReload: () => void;
   onMelee: () => void;
+  onHeavyPunch: () => void;
+  onBlockToggle: () => void;
+  onGrabSlam: () => void;
+  onFinisher: () => void;
+  onToggleLockOn: () => void;
   onDodge: () => void;
   onToggleCover: () => void;
   onSelectWeapon: (slot: WeaponSlotId) => void;
@@ -60,6 +69,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onFire,
   onReload,
   onMelee,
+  onHeavyPunch,
+  onBlockToggle,
+  onGrabSlam,
+  onFinisher,
+  onToggleLockOn,
   onDodge,
   onToggleCover,
   onSelectWeapon,
@@ -145,8 +159,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         />
       )}
 
-      {/* COUNTER-STRIKE DYNAMIC 4-TICK GREEN CROSSHAIR & HITMARKER */}
-      {!hud.inVehicle && !hud.elevatorRide && (
+      {/* COUNTER-STRIKE CROSSHAIR (M1-M4) OR LOCK-ON DIAMOND RETICLE (FINAL BOSS BRAWL) */}
+      {!hud.inVehicle && !hud.elevatorRide && !hud.meleeBrawlMode && (
         <div
           className="fixed -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10"
           style={{ left: `${hud.aimScreenX}%`, top: `${hud.aimScreenY}%` }}
@@ -192,6 +206,33 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <div className="absolute inset-0 flex items-center justify-center">
                 <span className="absolute w-4 h-[2px] bg-rose-400 rotate-45" />
                 <span className="absolute w-4 h-[2px] bg-rose-400 -rotate-45" />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {hud.meleeBrawlMode && !hud.elevatorRide && hud.isLockedOn && hud.bossTargetScreen?.visible && (
+        <div
+          className="fixed -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10"
+          style={{
+            left: `${hud.bossTargetScreen.x}%`,
+            top: `${hud.bossTargetScreen.y}%`,
+          }}
+        >
+          <div className="relative w-11 h-11 flex items-center justify-center">
+            <span
+              className={`w-7 h-7 rotate-45 border-2 ${
+                hud.finisherReady
+                  ? 'border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.75)]'
+                  : 'border-rose-400/85 shadow-[0_0_8px_rgba(244,63,94,0.55)]'
+              }`}
+            />
+            <span className="absolute w-1.5 h-1.5 rounded-full bg-amber-300" />
+            {hud.hitmarkerActive && (
+              <div className="absolute inset-0 flex items-center justify-center">
+                <span className="absolute w-5 h-[2px] bg-amber-300 rotate-45" />
+                <span className="absolute w-5 h-[2px] bg-amber-300 -rotate-45" />
               </div>
             )}
           </div>
@@ -380,15 +421,31 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <span className="capitalize text-zinc-300">{hud.weather}</span>
             </div>
 
-            <button
-              type="button"
-              onClick={onToggleViewMode}
-              title="Toggle First-Person CS / Third-Person (P)"
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-[#090d14]/92 border border-sky-400/35 rounded-lg text-xs font-semibold text-sky-300 hover:bg-[#141c2c] transition-colors cursor-pointer shadow-lg"
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span>{hud.viewMode === 'fps' ? 'FPS' : 'TPS'}</span>
-            </button>
+            {hud.meleeBrawlMode ? (
+              <button
+                type="button"
+                onClick={onToggleLockOn}
+                title="Toggle Target Lock-On (R)"
+                className={`flex items-center gap-1 px-2.5 py-1.5 border rounded-lg text-xs font-semibold transition-colors cursor-pointer shadow-lg ${
+                  hud.isLockedOn
+                    ? 'bg-rose-950/90 border-rose-400/50 text-rose-200 hover:bg-rose-900/90'
+                    : 'bg-[#090d14]/92 border-white/15 text-zinc-300 hover:bg-[#141c2c]'
+                }`}
+              >
+                {hud.isLockedOn ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                <span>{hud.isLockedOn ? 'LOCKED [R]' : 'FREE [R]'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onToggleViewMode}
+                title="Toggle First-Person CS / Third-Person (P)"
+                className="flex items-center gap-1 px-2.5 py-1.5 bg-[#090d14]/92 border border-sky-400/35 rounded-lg text-xs font-semibold text-sky-300 hover:bg-[#141c2c] transition-colors cursor-pointer shadow-lg"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>{hud.viewMode === 'fps' ? 'FPS' : 'TPS'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -461,7 +518,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         {hud.boss && (
-          <div className="w-full bg-[#10090e]/95 border border-rose-500/50 rounded-xl px-4 py-2 shadow-2xl space-y-1.5">
+          <div className="w-full bg-[#10090e]/95 border border-rose-500/50 rounded-xl px-4 py-2.5 shadow-2xl space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <Skull className="w-4 h-4 text-rose-400 shrink-0" />
@@ -476,12 +533,57 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 </span>
               </div>
             </div>
-            <div className="h-2 bg-zinc-900 rounded-sm overflow-hidden border border-white/10">
+            <div className="h-2.5 bg-zinc-900 rounded-sm overflow-hidden border border-white/10">
               <div
                 className="h-full bg-gradient-to-r from-rose-600 to-amber-400 transition-all duration-100"
                 style={{ width: `${Math.max(0, Math.min(100, (hud.boss.hp / Math.max(1, hud.boss.maxHp)) * 100))}%` }}
               />
             </div>
+
+            {hud.boss.stamina !== undefined && hud.boss.maxStamina !== undefined && (
+              <div className="space-y-1 pt-0.5">
+                <div className="flex items-center justify-between text-[10px] font-semibold">
+                  <span
+                    className={
+                      hud.boss.postureState === 'staggered'
+                        ? 'text-amber-300 font-bold'
+                        : hud.boss.postureState === 'blocking'
+                          ? 'text-sky-300'
+                          : hud.boss.postureState === 'enraged'
+                            ? 'text-rose-300'
+                            : 'text-zinc-400'
+                    }
+                  >
+                    {hud.boss.postureState === 'staggered'
+                      ? 'STAGGERED — PRESS [E] FINISHER'
+                      : hud.boss.postureState === 'blocking'
+                        ? 'GUARDING — USE [F] HEAVY PUNCH'
+                        : hud.boss.postureState === 'enraged'
+                          ? 'DESPERATE RAGE PHASE'
+                          : hud.boss.postureState === 'recovering'
+                            ? 'WINDED — OPEN FOR STRIKES'
+                            : 'AGGRESSIVE STANCE'}
+                  </span>
+                  <span className="font-mono-tabular text-zinc-400">
+                    OFFICE DMG {hud.boss.envDamagePct ?? 0}%
+                  </span>
+                </div>
+                <div className="h-1.5 bg-zinc-900 rounded-sm overflow-hidden border border-white/10">
+                  <div
+                    className="h-full bg-sky-400 transition-all duration-100"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (hud.boss.stamina / Math.max(1, hud.boss.maxStamina)) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {hud.boss.telegraphText && (
+              <div className="mt-1 px-2.5 py-1 rounded bg-rose-500/20 border border-rose-400/50 text-[11px] font-bold text-amber-200 text-center tracking-wide">
+                {hud.boss.telegraphText}
+              </div>
+            )}
           </div>
         )}
 
@@ -547,7 +649,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
           <div className="flex items-center justify-between pt-1.5 border-t border-white/10 text-[11px] gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
-              {hud.isInCover ? (
+              {hud.meleeBrawlMode ? (
+                hud.isBlocking ? (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-sky-300 font-bold text-[10px]">
+                    GUARDING
+                  </span>
+                ) : hud.counterWindowActive ? (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-[10px]">
+                    COUNTER READY
+                  </span>
+                ) : hud.isDodging ? (
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold text-[10px]">
+                    EVADE
+                  </span>
+                ) : (
+                  <span className="text-rose-300 font-bold text-[10px] tracking-wide">
+                    HAND-TO-HAND
+                  </span>
+                )
+              ) : hud.isInCover ? (
                 <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/50 text-sky-300 font-bold text-[10px]">
                   COVER
                 </span>
@@ -578,9 +698,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </div>
 
-        {/* BOTTOM-CENTER: Contextual Interact Banner + Speedometer + Optional Quick Controls */}
+        {/* BOTTOM-CENTER: Contextual Interact / Finisher Banner + Speedometer + Quick Controls */}
         <div className="flex flex-col items-center gap-2 lg:mx-auto">
-          {hud.nearbyPrompt && (
+          {hud.meleeBrawlMode && hud.finisherReady && (
+            <button
+              type="button"
+              onClick={onFinisher}
+              className="pointer-events-auto px-6 py-2.5 bg-amber-400 border-2 border-white rounded-xl text-center hover:bg-amber-300 transition-colors cursor-pointer shadow-2xl"
+            >
+              <div className="font-display text-sm font-black tracking-wide text-zinc-950">
+                [E] EXECUTE CINEMATIC FINISHER!
+              </div>
+              <div className="text-[11px] font-semibold text-zinc-900">
+                Kamlesh is staggered — click or press E
+              </div>
+            </button>
+          )}
+
+          {hud.nearbyPrompt && !(hud.meleeBrawlMode && hud.finisherReady) && (
             <button
               type="button"
               onClick={onInteract}
@@ -614,7 +749,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {dockCollapsed ? (
                 <>
                   <ChevronUp className="w-3 h-3" />
-                  <span>Quick Controls</span>
+                  <span>{hud.meleeBrawlMode ? 'Combat Moves' : 'Quick Controls'}</span>
                 </>
               ) : (
                 <>
@@ -624,7 +759,71 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
             </button>
 
-            {!dockCollapsed && (
+            {!dockCollapsed && hud.meleeBrawlMode && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 bg-[#090d14]/92 border border-white/12 rounded-xl shadow-xl">
+                <button
+                  type="button"
+                  onClick={onMelee}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#151b28] border border-white/10 text-xs font-semibold text-zinc-100 hover:bg-[#1d2536] cursor-pointer whitespace-nowrap"
+                >
+                  <Swords className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Light</span>
+                  <kbd className="px-1 bg-black/35 rounded text-[10px] font-mono-tabular">LMB</kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={onHeavyPunch}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#151b28] border border-white/10 text-xs font-semibold text-zinc-100 hover:bg-[#1d2536] cursor-pointer whitespace-nowrap"
+                >
+                  <Flame className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Heavy</span>
+                  <kbd className="px-1 bg-black/35 rounded text-[10px] font-mono-tabular">F</kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={onBlockToggle}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                    hud.isBlocking
+                      ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                      : 'bg-[#151b28] border-white/10 text-zinc-100 hover:bg-[#1d2536]'
+                  }`}
+                >
+                  <Shield className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Block</span>
+                  <kbd className="px-1 bg-black/35 rounded text-[10px] font-mono-tabular">RMB</kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={onDodge}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#151b28] border border-white/10 text-xs font-semibold text-zinc-100 hover:bg-[#1d2536] cursor-pointer whitespace-nowrap"
+                >
+                  <Wind className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Evade</span>
+                  <kbd className="px-1 bg-black/35 rounded text-[10px] font-mono-tabular">Space</kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={onGrabSlam}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#151b28] border border-white/10 text-xs font-semibold text-zinc-100 hover:bg-[#1d2536] cursor-pointer whitespace-nowrap"
+                >
+                  <Hand className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Slam</span>
+                  <kbd className="px-1 bg-black/35 rounded text-[10px] font-mono-tabular">G</kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={onFinisher}
+                  disabled={!hud.finisherReady}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-400 text-zinc-950 text-xs font-bold hover:bg-amber-300 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>Finisher</span>
+                  <kbd className="px-1 bg-black/20 rounded text-[10px] font-mono-tabular">E</kbd>
+                </button>
+              </div>
+            )}
+
+            {!dockCollapsed && !hud.meleeBrawlMode && (
               <div className="flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 bg-[#090d14]/92 border border-white/12 rounded-xl shadow-xl">
                 <button
                   type="button"
@@ -697,69 +896,162 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </div>
 
-        {/* BOTTOM-RIGHT: Counter-Strike 3-Slot Weapon Rack & Large Tabular Ammo Readout */}
-        <div className="w-full max-w-[270px] flex flex-col gap-1.5 pointer-events-auto self-end">
-          {/* Weapon Slot Selector [1] [2] [3] */}
-          <div className="flex flex-col gap-1">
-            {weaponSlots.map((slot) => {
-              const active = hud.activeWeapon === slot.id;
-              return (
-                <button
-                  key={slot.id}
-                  type="button"
-                  onClick={() => onSelectWeapon(slot.id)}
-                  className={`flex items-center justify-between px-2.5 py-1 rounded-md border text-[11px] transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#0c1322]/95 border-amber-400/75 text-white font-bold shadow-md'
-                      : 'bg-[#090d14]/75 border-white/10 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <kbd
-                      className={`px-1 rounded text-[10px] font-mono-tabular ${
-                        active ? 'bg-amber-400 text-zinc-950 font-bold' : 'bg-white/10 text-zinc-300'
-                      }`}
-                    >
-                      {slot.keyNum}
-                    </kbd>
-                    <span>{slot.name}</span>
-                  </span>
-                  <span className="font-mono-tabular text-[10px] text-zinc-300">{slot.tag}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Active Ammo & Status Box */}
-          <div className="bg-[#090d14]/92 border border-white/15 rounded-xl px-3.5 py-2.5 shadow-xl flex items-baseline justify-between gap-2">
-            <div>
-              <div className="text-[10px] font-bold tracking-wider uppercase text-amber-300">
-                {hud.weaponName}
+        {/* BOTTOM-RIGHT: HAND-TO-HAND COMBAT PANEL (M5) OR COUNTER-STRIKE WEAPON RACK (M1-M4) */}
+        {hud.meleeBrawlMode ? (
+          <div className="w-full max-w-[295px] bg-[#090d14]/92 border border-rose-500/35 rounded-xl p-3 space-y-2 pointer-events-auto self-end shadow-xl">
+            <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+              <div>
+                <div className="text-[10px] font-bold tracking-wider uppercase text-amber-300">
+                  Executive Brawl · 1v1
+                </div>
+                <div className="font-display text-sm font-bold text-white">
+                  {(hud.meleeComboCount ?? 0) > 0
+                    ? `${hud.meleeComboCount} HIT COMBO`
+                    : 'Close-Quarters Combat'}
+                </div>
               </div>
-              <div className="text-[10px] text-zinc-400">
-                {hud.isReloading
-                  ? 'RELOADING...'
-                  : hud.activeWeapon === 'knife'
-                    ? 'MELEE · FAST RUN'
-                    : hud.isAiming
-                      ? 'ADS ZOOM'
-                      : 'LMB FIRE · R RELOAD'}
-              </div>
+              {hud.counterWindowActive && (
+                <span className="px-2 py-0.5 rounded bg-amber-400 text-zinc-950 text-[10px] font-black">
+                  COUNTER!
+                </span>
+              )}
             </div>
 
-            {hud.activeWeapon === 'knife' ? (
-              <div className="font-mono-tabular text-lg font-bold text-sky-300">MELEE</div>
-            ) : (
-              <div className="font-mono-tabular">
-                <span className={`text-3xl font-bold leading-none ${hud.ammoInMag <= 5 ? 'text-rose-400' : 'text-white'}`}>
-                  {String(hud.ammoInMag).padStart(2, '0')}
+            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={onMelee}
+                className="flex items-center justify-between px-2 py-1.5 rounded bg-[#141a28] border border-white/10 text-zinc-100 hover:bg-[#1d2538] cursor-pointer"
+              >
+                <span className="font-semibold">
+                  Light {(hud.meleeComboStep ?? 0) > 0 ? `(${hud.meleeComboStep}/3)` : ''}
                 </span>
-                <span className="text-sm text-zinc-500 mx-1">/</span>
-                <span className="text-base font-semibold text-zinc-300">{hud.ammoReserve}</span>
-              </div>
-            )}
+                <kbd className="px-1 rounded bg-white/10 text-[10px] font-mono-tabular text-amber-300">LMB/Q</kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={onHeavyPunch}
+                className="flex items-center justify-between px-2 py-1.5 rounded bg-[#141a28] border border-white/10 text-zinc-100 hover:bg-[#1d2538] cursor-pointer"
+              >
+                <span className="font-semibold">Heavy Break</span>
+                <kbd className="px-1 rounded bg-white/10 text-[10px] font-mono-tabular text-rose-300">F</kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={onBlockToggle}
+                className={`flex items-center justify-between px-2 py-1.5 rounded border cursor-pointer ${
+                  hud.isBlocking
+                    ? 'bg-sky-500/25 border-sky-400 text-sky-100'
+                    : 'bg-[#141a28] border-white/10 text-zinc-100 hover:bg-[#1d2538]'
+                }`}
+              >
+                <span className="font-semibold">Block / Parry</span>
+                <kbd className="px-1 rounded bg-white/10 text-[10px] font-mono-tabular text-sky-300">RMB/C</kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={onDodge}
+                className="flex items-center justify-between px-2 py-1.5 rounded bg-[#141a28] border border-white/10 text-zinc-100 hover:bg-[#1d2538] cursor-pointer"
+              >
+                <span className="font-semibold">Evade</span>
+                <kbd className="px-1 rounded bg-white/10 text-[10px] font-mono-tabular text-emerald-300">Space</kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={onGrabSlam}
+                className={`flex items-center justify-between px-2 py-1.5 rounded border cursor-pointer ${
+                  hud.grabReady
+                    ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
+                    : 'bg-[#141a28] border-white/10 text-zinc-300 hover:bg-[#1d2538]'
+                }`}
+              >
+                <span className="font-semibold">Grab &amp; Slam</span>
+                <kbd className="px-1 rounded bg-white/10 text-[10px] font-mono-tabular text-amber-300">G</kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={onFinisher}
+                disabled={!hud.finisherReady}
+                className={`flex items-center justify-between px-2 py-1.5 rounded border cursor-pointer ${
+                  hud.finisherReady
+                    ? 'bg-amber-400 border-white text-zinc-950 font-bold'
+                    : 'bg-[#141a28] border-white/10 text-zinc-400 opacity-60'
+                }`}
+              >
+                <span>Finisher</span>
+                <kbd className="px-1 rounded bg-black/20 text-[10px] font-mono-tabular">E</kbd>
+              </button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="w-full max-w-[270px] flex flex-col gap-1.5 pointer-events-auto self-end">
+            {/* Weapon Slot Selector [1] [2] [3] */}
+            <div className="flex flex-col gap-1">
+              {weaponSlots.map((slot) => {
+                const active = hud.activeWeapon === slot.id;
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    onClick={() => onSelectWeapon(slot.id)}
+                    className={`flex items-center justify-between px-2.5 py-1 rounded-md border text-[11px] transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#0c1322]/95 border-amber-400/75 text-white font-bold shadow-md'
+                        : 'bg-[#090d14]/75 border-white/10 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <kbd
+                        className={`px-1 rounded text-[10px] font-mono-tabular ${
+                          active ? 'bg-amber-400 text-zinc-950 font-bold' : 'bg-white/10 text-zinc-300'
+                        }`}
+                      >
+                        {slot.keyNum}
+                      </kbd>
+                      <span>{slot.name}</span>
+                    </span>
+                    <span className="font-mono-tabular text-[10px] text-zinc-300">{slot.tag}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Active Ammo & Status Box */}
+            <div className="bg-[#090d14]/92 border border-white/15 rounded-xl px-3.5 py-2.5 shadow-xl flex items-baseline justify-between gap-2">
+              <div>
+                <div className="text-[10px] font-bold tracking-wider uppercase text-amber-300">
+                  {hud.weaponName}
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  {hud.isReloading
+                    ? 'RELOADING...'
+                    : hud.activeWeapon === 'knife'
+                      ? 'MELEE · FAST RUN'
+                      : hud.isAiming
+                        ? 'ADS ZOOM'
+                        : 'LMB FIRE · R RELOAD'}
+                </div>
+              </div>
+
+              {hud.activeWeapon === 'knife' ? (
+                <div className="font-mono-tabular text-lg font-bold text-sky-300">MELEE</div>
+              ) : (
+                <div className="font-mono-tabular">
+                  <span className={`text-3xl font-bold leading-none ${hud.ammoInMag <= 5 ? 'text-rose-400' : 'text-white'}`}>
+                    {String(hud.ammoInMag).padStart(2, '0')}
+                  </span>
+                  <span className="text-sm text-zinc-500 mx-1">/</span>
+                  <span className="text-base font-semibold text-zinc-300">{hud.ammoReserve}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* INTERACTIVE TACTICAL FIELD GUIDE MODAL (Tab) */}
@@ -784,36 +1076,68 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div className="bg-[#151a26] border border-white/10 rounded-xl p-4 space-y-2">
-                <h3 className="font-display text-sm font-bold text-amber-300">
-                  Counter-Strike Loadout &amp; Tactics
-                </h3>
-                <ul className="space-y-1.5 text-zinc-300 leading-relaxed">
-                  <li>1. <span className="text-amber-300 font-semibold">[1] M4A4-Pulse</span>: Hold Left-Click for full-auto rifle spray; tap or crouch for tight accuracy.</li>
-                  <li>2. <span className="text-sky-300 font-semibold">[2] USP-S Tactical</span>: Suppressed sidearm with lethal headshot multiplier &amp; smaller noise radius.</li>
-                  <li>3. <span className="text-emerald-300 font-semibold">[3] Combat Knife</span>: Instant melee slash +16% sprint &amp; movement speed boost.</li>
-                  <li>4. Click inside the game window to lock Counter-Strike mouse look; press <span className="text-white font-semibold">[P]</span> anytime for Third-Person view.</li>
-                </ul>
-              </div>
+            {hud.meleeBrawlMode ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div className="bg-[#151a26] border border-white/10 rounded-xl p-4 space-y-2">
+                  <h3 className="font-display text-sm font-bold text-rose-300">
+                    Final Boss Hand-to-Hand Tactics
+                  </h3>
+                  <ul className="space-y-1.5 text-zinc-300 leading-relaxed">
+                    <li>1. Chain <span className="text-amber-300 font-semibold">[LMB / Q]</span> Light Strikes into a 3-hit combo, then break Kamlesh&apos;s block with <span className="text-rose-300 font-semibold">[F] Heavy Punch</span>.</li>
+                    <li>2. Hold <span className="text-sky-300 font-semibold">[RMB / C]</span> to Block, or tap just before impact for a Timed Parry Stagger.</li>
+                    <li>3. Evade <span className="text-emerald-300 font-semibold">[Space]</span> right as Kamlesh attacks to activate a Counter Bonus.</li>
+                    <li>4. Slam Kamlesh into desks &amp; chairs with <span className="text-amber-300 font-semibold">[G]</span>, and press <span className="text-white font-semibold">[E]</span> when staggered for a slow-mo Finisher!</li>
+                  </ul>
+                </div>
 
-              <div className="bg-[#151a26] border border-white/10 rounded-xl p-4 space-y-2">
-                <h3 className="font-display text-sm font-bold text-sky-300">
-                  Controls Reference
-                </h3>
-                <div className="grid grid-cols-2 gap-y-1.5 text-zinc-300">
-                  <span>Move / Strafe</span><span className="font-mono-tabular text-white">W A S D</span>
-                  <span>Switch Weapon</span><span className="font-mono-tabular text-white">1 / 2 / 3 / Wheel</span>
-                  <span>Shoot / Spray</span><span className="font-mono-tabular text-white">Left Click / F</span>
-                  <span>ADS Zoom</span><span className="font-mono-tabular text-white">Right Click / V</span>
-                  <span>FPS / TPS View</span><span className="font-mono-tabular text-white">P</span>
-                  <span>Crouch / Cover</span><span className="font-mono-tabular text-white">C</span>
-                  <span>Dodge Roll</span><span className="font-mono-tabular text-white">Space</span>
-                  <span>Quick Knife</span><span className="font-mono-tabular text-white">Q</span>
-                  <span>Reload / Interact</span><span className="font-mono-tabular text-white">R / E</span>
+                <div className="bg-[#151a26] border border-white/10 rounded-xl p-4 space-y-2">
+                  <h3 className="font-display text-sm font-bold text-sky-300">
+                    Brawl Controls Reference
+                  </h3>
+                  <div className="grid grid-cols-2 gap-y-1.5 text-zinc-300">
+                    <span>Move / Footwork</span><span className="font-mono-tabular text-white">W A S D</span>
+                    <span>Light 3-Hit Combo</span><span className="font-mono-tabular text-white">LMB / Q</span>
+                    <span>Heavy Guard-Break</span><span className="font-mono-tabular text-white">F / Shift+LMB</span>
+                    <span>Block / Timed Parry</span><span className="font-mono-tabular text-white">RMB / C</span>
+                    <span>Evade Dodge</span><span className="font-mono-tabular text-white">Space</span>
+                    <span>Grab &amp; Slam</span><span className="font-mono-tabular text-white">G</span>
+                    <span>Cinematic Finisher</span><span className="font-mono-tabular text-white">E (When Staggered)</span>
+                    <span>Target Lock-On</span><span className="font-mono-tabular text-white">R</span>
+                  </div>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div className="bg-[#151a26] border border-white/10 rounded-xl p-4 space-y-2">
+                  <h3 className="font-display text-sm font-bold text-amber-300">
+                    Counter-Strike Loadout &amp; Tactics
+                  </h3>
+                  <ul className="space-y-1.5 text-zinc-300 leading-relaxed">
+                    <li>1. <span className="text-amber-300 font-semibold">[1] M4A4-Pulse</span>: Hold Left-Click for full-auto rifle spray; tap or crouch for tight accuracy.</li>
+                    <li>2. <span className="text-sky-300 font-semibold">[2] USP-S Tactical</span>: Suppressed sidearm with lethal headshot multiplier &amp; smaller noise radius.</li>
+                    <li>3. <span className="text-emerald-300 font-semibold">[3] Combat Knife</span>: Instant melee slash +16% sprint &amp; movement speed boost.</li>
+                    <li>4. Click inside the game window to lock Counter-Strike mouse look; press <span className="text-white font-semibold">[P]</span> anytime for Third-Person view.</li>
+                  </ul>
+                </div>
+
+                <div className="bg-[#151a26] border border-white/10 rounded-xl p-4 space-y-2">
+                  <h3 className="font-display text-sm font-bold text-sky-300">
+                    Controls Reference
+                  </h3>
+                  <div className="grid grid-cols-2 gap-y-1.5 text-zinc-300">
+                    <span>Move / Strafe</span><span className="font-mono-tabular text-white">W A S D</span>
+                    <span>Switch Weapon</span><span className="font-mono-tabular text-white">1 / 2 / 3 / Wheel</span>
+                    <span>Shoot / Spray</span><span className="font-mono-tabular text-white">Left Click / F</span>
+                    <span>ADS Zoom</span><span className="font-mono-tabular text-white">Right Click / V</span>
+                    <span>FPS / TPS View</span><span className="font-mono-tabular text-white">P</span>
+                    <span>Crouch / Cover</span><span className="font-mono-tabular text-white">C</span>
+                    <span>Dodge Roll</span><span className="font-mono-tabular text-white">Space</span>
+                    <span>Quick Knife</span><span className="font-mono-tabular text-white">Q</span>
+                    <span>Reload / Interact</span><span className="font-mono-tabular text-white">R / E</span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="flex justify-end">
               <button

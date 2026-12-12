@@ -72,6 +72,20 @@ export interface CombatEntrance {
   beaconMesh: THREE.Mesh;
 }
 
+export interface ExecOfficeProp {
+  id: string;
+  mesh: THREE.Group;
+  homePos: THREE.Vector3;
+  homeRotY: number;
+  knocked: boolean;
+  vel: THREE.Vector3;
+  rotVelX: number;
+  rotVelZ: number;
+  targetTiltX: number;
+  targetTiltZ: number;
+  radius: number;
+}
+
 export interface BuiltWorld {
   colliders: AABB[];
   cameraCollisionMeshes: THREE.Object3D[];
@@ -90,6 +104,12 @@ export interface BuiltWorld {
   idleBeaconMat: THREE.MeshStandardMaterial;
   activeBeaconMat: THREE.MeshStandardMaterial;
   setActiveFloorLight: (floor: number) => void;
+  setExecBossLight: (phase: number, time: number, postFightExhausted?: boolean) => void;
+  execProps: ExecOfficeProp[];
+  scatterExecPapers: (origin: THREE.Vector3, count?: number, force?: number) => void;
+  impactExecPropsNear: (origin: THREE.Vector3, radius: number, impulseDir: THREE.Vector3) => number;
+  updateExecOfficeFX: (dt: number) => void;
+  resetExecOfficeProps: () => void;
   confettiOrigin: THREE.Vector3;
   rooftopConfettiOrigin: THREE.Vector3;
   safeDoor: THREE.Mesh;
@@ -961,6 +981,7 @@ export function buildGameWorld(
   const kamleshDesk = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.95, 1.5), mats.darkWoodDesk);
   kamleshDesk.position.set(-5.8, f19Y + 0.475, -7.5);
   bldgGroup.add(kamleshDesk);
+  cameraCollisionMeshes.push(kamleshDesk);
   colliders.push({ minX: -7.7, maxX: -3.9, minZ: -8.3, maxZ: -6.7, floor: 19 });
   coverSpots.push({ x: -5.8, z: -5.9, floor: 19, radius: 2.5 });
 
@@ -975,6 +996,7 @@ export function buildGameWorld(
   const f19Board = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.9, 7.2), mats.darkWoodDesk);
   f19Board.position.set(5.2, f19Y + 0.45, 1.8);
   bldgGroup.add(f19Board);
+  cameraCollisionMeshes.push(f19Board);
   colliders.push({ minX: 3.4, maxX: 7.0, minZ: -1.9, maxZ: 5.5, floor: 19 });
   coverSpots.push({ x: 2.8, z: 1.8, floor: 19, radius: 2.6 });
 
@@ -1003,6 +1025,252 @@ export function buildGameWorld(
   addDestructibleCrate(-8.0, 19, 5.5, 'health');
   addDestructibleCrate(8.0, 19, 6.0, 'ammo');
   addExplosiveCanister(1.5, 19, 1.5);
+
+  // Interactive & Overturnable Executive Office Props (Chairs, Side Tables, Trophy Stands, Monitor)
+  const execProps: ExecOfficeProp[] = [];
+  const execLeatherMat = new THREE.MeshStandardMaterial({ color: 0x1e1b24, roughness: 0.45, metalness: 0.12 });
+  const execChromeMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.22, metalness: 0.85 });
+  const execLampMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: new THREE.Color('#f59e0b'),
+    emissiveIntensity: 1.2,
+    roughness: 0.25,
+  });
+  const execPaperStackMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.8 });
+
+  const addExecChair = (id: string, x: number, z: number, rotY: number) => {
+    const grp = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.08, 10), execChromeMat);
+    base.position.y = 0.04;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.4, 8), execChromeMat);
+    stem.position.y = 0.24;
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.11, 0.56), execLeatherMat);
+    seat.position.y = 0.48;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.72, 0.11), execLeatherMat);
+    back.position.set(0, 0.84, -0.23);
+    grp.add(base, stem, seat, back);
+    grp.position.set(x, f19Y, z);
+    grp.rotation.y = rotY;
+    bldgGroup.add(grp);
+    execProps.push({
+      id,
+      mesh: grp,
+      homePos: new THREE.Vector3(x, f19Y, z),
+      homeRotY: rotY,
+      knocked: false,
+      vel: new THREE.Vector3(),
+      rotVelX: 0,
+      rotVelZ: 0,
+      targetTiltX: 0,
+      targetTiltZ: 0,
+      radius: 0.75,
+    });
+  };
+
+  addExecChair('exec_boss_chair', -5.8, -8.8, 0);
+  addExecChair('exec_guest_chair_1', -4.7, -5.8, Math.PI * 0.9);
+  addExecChair('exec_guest_chair_2', -6.9, -5.8, -Math.PI * 0.9);
+  addExecChair('exec_board_chair_1', 2.8, 0.5, Math.PI / 2);
+  addExecChair('exec_board_chair_2', 2.8, 3.2, Math.PI / 2);
+
+  const addExecLampStand = (id: string, x: number, z: number) => {
+    const grp = new THREE.Group();
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.9, 0.55), mats.darkWoodDesk);
+    plinth.position.y = 0.45;
+    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.34, 10), execLampMat);
+    shade.position.y = 1.15;
+    const stack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.24), execPaperStackMat);
+    stack.position.set(0.08, 0.94, 0.08);
+    grp.add(plinth, shade, stack);
+    grp.position.set(x, f19Y, z);
+    bldgGroup.add(grp);
+    execProps.push({
+      id,
+      mesh: grp,
+      homePos: new THREE.Vector3(x, f19Y, z),
+      homeRotY: 0,
+      knocked: false,
+      vel: new THREE.Vector3(),
+      rotVelX: 0,
+      rotVelZ: 0,
+      targetTiltX: 0,
+      targetTiltZ: 0,
+      radius: 0.85,
+    });
+  };
+  addExecLampStand('exec_stand_1', -2.5, -1.8);
+  addExecLampStand('exec_stand_2', 0.4, 4.8);
+
+  // Executive Desk Monitor + Document Stack Prop
+  const deskPropGrp = new THREE.Group();
+  const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.48, 0.06), mats.brushedSteel);
+  monitor.position.set(0, 0.28, 0);
+  const stackOnDesk = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.09, 0.28), execPaperStackMat);
+  stackOnDesk.position.set(0.95, 0.05, 0.1);
+  deskPropGrp.add(monitor, stackOnDesk);
+  deskPropGrp.position.set(-5.8, f19Y + 0.95, -7.5);
+  bldgGroup.add(deskPropGrp);
+  execProps.push({
+    id: 'exec_desk_monitor',
+    mesh: deskPropGrp,
+    homePos: new THREE.Vector3(-5.8, f19Y + 0.95, -7.5),
+    homeRotY: 0,
+    knocked: false,
+    vel: new THREE.Vector3(),
+    rotVelX: 0,
+    rotVelZ: 0,
+    targetTiltX: 0,
+    targetTiltZ: 0,
+    radius: 1.5,
+  });
+
+  // Instanced Scattered & Fluttering Executive Papers (96 crisp sheets on Floor 19)
+  const PAPER_COUNT = 96;
+  const paperGeo = new THREE.PlaneGeometry(0.24, 0.32);
+  const paperMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.78,
+    side: THREE.DoubleSide,
+  });
+  const paperMesh = new THREE.InstancedMesh(paperGeo, paperMat, PAPER_COUNT);
+  paperMesh.frustumCulled = false;
+  scene.add(paperMesh);
+
+  interface PaperParticle {
+    active: boolean;
+    settled: boolean;
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    rot: THREE.Euler;
+    rotVel: THREE.Vector3;
+  }
+  const papers: PaperParticle[] = [];
+  const _paperDummy = new THREE.Object3D();
+  for (let i = 0; i < PAPER_COUNT; i++) {
+    papers.push({
+      active: false,
+      settled: false,
+      pos: new THREE.Vector3(0, -100, 0),
+      vel: new THREE.Vector3(),
+      rot: new THREE.Euler(-Math.PI / 2, 0, 0),
+      rotVel: new THREE.Vector3(),
+    });
+    _paperDummy.position.set(0, -100, 0);
+    _paperDummy.updateMatrix();
+    paperMesh.setMatrixAt(i, _paperDummy.matrix);
+  }
+  paperMesh.instanceMatrix.needsUpdate = true;
+
+  let paperCursor = 0;
+  const scatterExecPapers = (origin: THREE.Vector3, count = 14, force = 4.6) => {
+    for (let i = 0; i < count; i++) {
+      const p = papers[paperCursor];
+      paperCursor = (paperCursor + 1) % PAPER_COUNT;
+      p.active = true;
+      p.settled = false;
+      p.pos.set(
+        origin.x + (Math.random() - 0.5) * 1.1,
+        Math.max(f19Y + 0.4, origin.y + 0.6 + Math.random() * 0.6),
+        origin.z + (Math.random() - 0.5) * 1.1,
+      );
+      const ang = Math.random() * Math.PI * 2;
+      const spd = force * (0.4 + Math.random() * 0.85);
+      p.vel.set(Math.cos(ang) * spd, 2.2 + Math.random() * 3.2, Math.sin(ang) * spd);
+      p.rot.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      p.rotVel.set((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
+    }
+  };
+
+  const impactExecPropsNear = (
+    origin: THREE.Vector3,
+    radius: number,
+    impulseDir: THREE.Vector3,
+  ): number => {
+    let hitCount = 0;
+    const dirLen = Math.hypot(impulseDir.x, impulseDir.z) || 1;
+    const ux = impulseDir.x / dirLen;
+    const uz = impulseDir.z / dirLen;
+    for (const ep of execProps) {
+      if (ep.knocked) continue;
+      const dist = Math.hypot(ep.mesh.position.x - origin.x, ep.mesh.position.z - origin.z);
+      if (dist <= radius + ep.radius) {
+        ep.knocked = true;
+        ep.vel.set(ux * 3.8 + (Math.random() - 0.5) * 1.5, 0, uz * 3.8 + (Math.random() - 0.5) * 1.5);
+        ep.targetTiltX = (Math.random() > 0.5 ? 1 : -1) * 1.38;
+        ep.targetTiltZ = (Math.random() - 0.5) * 0.65;
+        hitCount++;
+      }
+    }
+    if (hitCount > 0) {
+      scatterExecPapers(origin, 18, 5.2);
+    }
+    return hitCount;
+  };
+
+  const updateExecOfficeFX = (dt: number) => {
+    for (const ep of execProps) {
+      if (!ep.knocked) continue;
+      ep.mesh.position.x = THREE.MathUtils.clamp(ep.mesh.position.x + ep.vel.x * dt, -12.6, 12.6);
+      ep.mesh.position.z = THREE.MathUtils.clamp(ep.mesh.position.z + ep.vel.z * dt, -12.6, 10.6);
+      ep.vel.multiplyScalar(Math.exp(-5.5 * dt));
+      ep.mesh.rotation.x = THREE.MathUtils.damp(ep.mesh.rotation.x, ep.targetTiltX, 9, dt);
+      ep.mesh.rotation.z = THREE.MathUtils.damp(ep.mesh.rotation.z, ep.targetTiltZ, 9, dt);
+    }
+
+    let dirty = false;
+    for (let i = 0; i < PAPER_COUNT; i++) {
+      const p = papers[i];
+      if (!p.active || p.settled) continue;
+      dirty = true;
+      p.vel.y -= 5.8 * dt;
+      p.vel.x *= Math.exp(-1.9 * dt);
+      p.vel.z *= Math.exp(-1.9 * dt);
+      p.pos.x = THREE.MathUtils.clamp(p.pos.x + p.vel.x * dt, -13.0, 13.0);
+      p.pos.z = THREE.MathUtils.clamp(p.pos.z + p.vel.z * dt, -13.0, 11.2);
+      p.pos.y += p.vel.y * dt;
+      // Gentle aerodynamic flutter as paper falls
+      p.pos.x += Math.sin(p.pos.y * 6 + i) * 0.45 * dt;
+      p.rot.x += p.rotVel.x * dt;
+      p.rot.y += p.rotVel.y * dt;
+      p.rot.z += p.rotVel.z * dt;
+
+      const settleY = f19Y + 0.03 + (i % 7) * 0.004;
+      if (p.pos.y <= settleY) {
+        p.pos.y = settleY;
+        p.rot.set(-Math.PI / 2 + (Math.random() - 0.5) * 0.08, 0, Math.random() * Math.PI * 2);
+        p.settled = true;
+      }
+
+      _paperDummy.position.copy(p.pos);
+      _paperDummy.rotation.copy(p.rot);
+      _paperDummy.updateMatrix();
+      paperMesh.setMatrixAt(i, _paperDummy.matrix);
+    }
+    if (dirty) {
+      paperMesh.instanceMatrix.needsUpdate = true;
+    }
+  };
+
+  const resetExecOfficeProps = () => {
+    for (const ep of execProps) {
+      ep.knocked = false;
+      ep.mesh.position.copy(ep.homePos);
+      ep.mesh.rotation.set(0, ep.homeRotY, 0);
+      ep.vel.set(0, 0, 0);
+      ep.targetTiltX = 0;
+      ep.targetTiltZ = 0;
+    }
+    for (let i = 0; i < PAPER_COUNT; i++) {
+      const p = papers[i];
+      p.active = false;
+      p.settled = false;
+      p.pos.set(0, -100, 0);
+      _paperDummy.position.set(0, -100, 0);
+      _paperDummy.updateMatrix();
+      paperMesh.setMatrixAt(i, _paperDummy.matrix);
+    }
+    paperMesh.instanceMatrix.needsUpdate = true;
+  };
 
   // Single pooled interior floor light (replaces 6 static PointLights to cut shader cost)
   const pooledInteriorLight = new THREE.PointLight(0x93c5fd, 1.0, 34, 1.3);
@@ -1036,6 +1304,30 @@ export function buildGameWorld(
       pooledInteriorLight.color.setHex(0xe0f2fe);
       pooledInteriorLight.intensity = 0.95;
       pooledInteriorLight.position.set(0, fy + 4.3, -1);
+    }
+  };
+
+  const setExecBossLight = (phase: number, time: number, postFightExhausted = false) => {
+    pooledInteriorLight.position.set(-1.5, f19Y + 4.3, -2.0);
+    if (postFightExhausted) {
+      pooledInteriorLight.color.setHex(0x93c5fd);
+      pooledInteriorLight.intensity = 0.58 + Math.sin(time * 2.2) * 0.06;
+      return;
+    }
+    if (phase >= 3) {
+      // Phase 3: frantic storm-crimson emergency flicker
+      const pulse = 0.72 + Math.abs(Math.sin(time * 13.0)) * 0.65;
+      pooledInteriorLight.color.setHex(Math.sin(time * 19.0) > 0.4 ? 0xef4444 : 0xf97316);
+      pooledInteriorLight.intensity = pulse;
+    } else if (phase === 2) {
+      // Phase 2: volatile warm amber & occasional electrical dip
+      const dip = Math.sin(time * 17.0) > 0.88 ? 0.45 : 1.08;
+      pooledInteriorLight.color.setHex(0xfb923c);
+      pooledInteriorLight.intensity = dip;
+    } else {
+      // Phase 1: tense warm executive tungsten
+      pooledInteriorLight.color.setHex(0xfef3c7);
+      pooledInteriorLight.intensity = 1.05;
     }
   };
 
@@ -1248,6 +1540,12 @@ export function buildGameWorld(
     idleBeaconMat,
     activeBeaconMat,
     setActiveFloorLight,
+    setExecBossLight,
+    execProps,
+    scatterExecPapers,
+    impactExecPropsNear,
+    updateExecOfficeFX,
+    resetExecOfficeProps,
     confettiOrigin: new THREE.Vector3(5.2, f19Y + 3.2, -1.5),
     rooftopConfettiOrigin: new THREE.Vector3(0, f20Y + 3.2, 6.0),
     safeDoor,

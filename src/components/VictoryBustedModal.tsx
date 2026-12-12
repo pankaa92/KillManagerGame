@@ -51,8 +51,19 @@ export const VictoryBustedModal: React.FC<VictoryBustedModalProps> = ({
           <div className="space-y-1.5">
             <h2 className="font-display text-2xl font-bold text-white">Agent Downed</h2>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              Enemy fire overwhelmed Supriti&apos;s defenses. Use Cover [C] behind concrete pillars
-              and desks, Dodge Roll [Space] away from shockwaves, and shatter explosive drums [LMB/F].
+              {hud.missionNumber === 5 ? (
+                <>
+                  Mr. Kamlesh overpowered Supriti in close combat. Hold [RMB / C] to Block or
+                  time your Parry right before impact, Evade [Space] away from red telegraphs,
+                  break his guard with Heavy Punch [F], and trigger Finisher [E] when staggered.
+                </>
+              ) : (
+                <>
+                  Enemy fire overwhelmed Supriti&apos;s defenses. Use Cover [C] behind concrete
+                  pillars and desks, Dodge Roll [Space] away from shockwaves, and shatter
+                  explosive drums [LMB/F].
+                </>
+              )}
             </p>
           </div>
           <button

@@ -72,7 +72,15 @@ export const CutsceneOverlay: React.FC<CutsceneOverlayProps> = ({
             onClick={onNext}
             className="flex items-center gap-2 px-5 py-2.5 bg-amber-400 text-zinc-950 font-display text-sm font-bold rounded-lg hover:bg-amber-300 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
-            <span>{index < lines.length - 1 ? 'Continue' : 'Deploy'}</span>
+            <span>
+              {index < lines.length - 1
+                ? 'Continue'
+                : line.mood === 'exhausted' ||
+                    line.role.includes('Ending') ||
+                    line.role.includes('Aftermath')
+                  ? 'Continue'
+                  : 'Deploy'}
+            </span>
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>

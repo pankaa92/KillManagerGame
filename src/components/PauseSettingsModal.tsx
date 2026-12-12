@@ -32,7 +32,7 @@ const CAST_PROFILES = [
     faction: 'Former Senior Analyst',
     accent: 'border-sky-400/50 bg-[#10192b]',
     badgeCls: 'text-sky-300 bg-sky-500/15 border-sky-400/35',
-    bio: 'Sharp, resilient specialist armed with a Pulse Sidearm. Skilled in cover combat, CQC takedowns, and server vault decryption.',
+    bio: 'Sharp, resilient specialist in her signature black leather jacket. Master of tactical gunplay, close-quarters hand-to-hand takedowns, and server decryption.',
   },
   {
     name: 'Mr. Kamlesh',
