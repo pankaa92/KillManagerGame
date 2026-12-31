@@ -10,11 +10,11 @@ export interface SupritiMaterialSet {
   browMat: THREE.MeshStandardMaterial;
   jacketLeatherMat: THREE.MeshPhysicalMaterial;
   jacketStitchMat: THREE.MeshStandardMaterial;
-  innerTopMat: THREE.MeshPhysicalMaterial;
+  innerTopMat: THREE.MeshStandardMaterial;
   jeansMat: THREE.MeshStandardMaterial;
   bootLeatherMat: THREE.MeshPhysicalMaterial;
   bootSoleMat: THREE.MeshStandardMaterial;
-  metalHardwareMat: THREE.MeshPhysicalMaterial;
+  metalHardwareMat: THREE.MeshStandardMaterial;
   gunMat: THREE.MeshStandardMaterial;
   glowMat: THREE.MeshStandardMaterial;
 }
@@ -65,13 +65,14 @@ function finalizeMap(
   isColor: boolean,
   rx = 1,
   ry = 1,
+  anisotropy = 2,
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(rx, ry);
-  tex.anisotropy = 4;
+  tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
   return tex;
 }
@@ -103,10 +104,12 @@ function buildSkinMaps() {
         Math.sin(nx * Math.PI * 4) * Math.cos(ny * Math.PI * 3) * 0.5 +
         Math.sin((nx + ny) * Math.PI * 6) * 0.25;
 
-      // Subtle cheekbone & bridge warmth (matches natural human skin tone in reference)
+      // Subtle cheekbone & bridge warmth (fast polynomial falloff for quick startup)
+      const dc1 = (ny - 0.56) * 5.0;
+      const dc2 = (ny - 0.48) * 4.08;
       const cheekWarmth =
-        Math.exp(-((ny - 0.56) * (ny - 0.56)) / 0.04) * 0.65 +
-        Math.exp(-((ny - 0.48) * (ny - 0.48)) / 0.06) * 0.25;
+        Math.max(0, 1 - dc1 * dc1) * 0.65 +
+        Math.max(0, 1 - dc2 * dc2) * 0.25;
       const freckle = hash2(x * 1.7 + 11, y * 1.7 + 5) > 0.991 ? 1 : 0;
 
       const r = THREE.MathUtils.clamp(
@@ -217,7 +220,7 @@ function buildEyeTexture(): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 2;
   tex.needsUpdate = true;
   return tex;
 }
@@ -377,22 +380,17 @@ export function getSupritiMaterials(): SupritiMaterialSet {
       roughnessMap: skin.roughnessMap,
       roughness: 0.72,
       metalness: 0.01,
-      // Subsurface-scattering dermal wrap & natural micro-oil sheen
-      sheen: 0.45,
+      // Subsurface-scattering dermal wrap (avoid stacked clearcoat+sheen HLSL stall on laptops)
+      sheen: 0.42,
       sheenRoughness: 0.65,
       sheenColor: new THREE.Color(0xff8e73),
-      clearcoat: 0.08,
-      clearcoatRoughness: 0.45,
-      ior: 1.4,
     }),
     lipMat: new THREE.MeshPhysicalMaterial({
       color: 0xb97166,
-      roughness: 0.36,
+      roughness: 0.34,
       metalness: 0.02,
-      clearcoat: 0.28,
-      clearcoatRoughness: 0.32,
-      sheen: 0.35,
-      sheenColor: new THREE.Color(0xe08276),
+      clearcoat: 0.26,
+      clearcoatRoughness: 0.3,
     }),
     eyeScleraIrisMat: new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
@@ -411,7 +409,7 @@ export function getSupritiMaterials(): SupritiMaterialSet {
       transparent: true,
       opacity: 0.22,
       ior: 1.4,
-      envMapIntensity: 1.5,
+      envMapIntensity: 1.4,
       depthWrite: false,
     }),
     hairMat: new THREE.MeshPhysicalMaterial({
@@ -420,11 +418,10 @@ export function getSupritiMaterials(): SupritiMaterialSet {
       normalMap: hair.normalMap,
       normalScale: new THREE.Vector2(0.7, 0.7),
       roughnessMap: hair.roughnessMap,
-      roughness: 0.56,
+      roughness: 0.54,
       metalness: 0.08,
-      anisotropy: 0.72,
       sheen: 0.55,
-      sheenRoughness: 0.45,
+      sheenRoughness: 0.44,
       sheenColor: new THREE.Color(0xd9683f),
     }),
     hairStrandMat: new THREE.MeshPhysicalMaterial({
@@ -434,8 +431,7 @@ export function getSupritiMaterials(): SupritiMaterialSet {
       normalScale: new THREE.Vector2(0.65, 0.65),
       roughness: 0.44,
       metalness: 0.08,
-      anisotropy: 0.78,
-      sheen: 0.65,
+      sheen: 0.62,
       sheenRoughness: 0.4,
       sheenColor: new THREE.Color(0xe67a4e),
     }),
@@ -450,7 +446,7 @@ export function getSupritiMaterials(): SupritiMaterialSet {
       normalMap: jacket.normalMap,
       normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: jacket.roughnessMap,
-      roughness: 0.48,
+      roughness: 0.46,
       metalness: 0.08,
       clearcoat: 0.24,
       clearcoatRoughness: 0.42,
@@ -461,27 +457,21 @@ export function getSupritiMaterials(): SupritiMaterialSet {
       roughness: 0.6,
       metalness: 0.15,
     }),
-    innerTopMat: new THREE.MeshPhysicalMaterial({
+    innerTopMat: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: innerTop.map,
       normalMap: innerTop.normalMap,
       normalScale: new THREE.Vector2(0.45, 0.45),
       roughness: 0.84,
       metalness: 0.02,
-      sheen: 0.55,
-      sheenRoughness: 0.75,
-      sheenColor: new THREE.Color(0x9fb4c7),
     }),
-    jeansMat: new THREE.MeshPhysicalMaterial({
+    jeansMat: new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: jeans.map,
       normalMap: jeans.normalMap,
       normalScale: new THREE.Vector2(0.6, 0.6),
       roughness: 0.78,
       metalness: 0.04,
-      sheen: 0.28,
-      sheenRoughness: 0.85,
-      sheenColor: new THREE.Color(0x3a4354),
     }),
     bootLeatherMat: new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
@@ -491,7 +481,7 @@ export function getSupritiMaterials(): SupritiMaterialSet {
       roughnessMap: boots.roughnessMap,
       roughness: 0.36,
       metalness: 0.12,
-      clearcoat: 0.32,
+      clearcoat: 0.3,
       clearcoatRoughness: 0.35,
     }),
     bootSoleMat: new THREE.MeshStandardMaterial({
@@ -499,11 +489,10 @@ export function getSupritiMaterials(): SupritiMaterialSet {
       roughness: 0.9,
       metalness: 0.04,
     }),
-    metalHardwareMat: new THREE.MeshPhysicalMaterial({
+    metalHardwareMat: new THREE.MeshStandardMaterial({
       color: 0xb8c0cc,
       roughness: 0.24,
       metalness: 0.92,
-      anisotropy: 0.55,
     }),
     gunMat: new THREE.MeshStandardMaterial({
       color: 0x111827,

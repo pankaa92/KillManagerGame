@@ -96,7 +96,7 @@ function makeHairStrand(
   }
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.castShadow = true;
+  mesh.castShadow = false;
   return mesh;
 }
 
@@ -110,7 +110,6 @@ function buildDetailedHand(
   const palmGeo = new THREE.BoxGeometry(0.052, 0.068, 0.022, 2, 2, 2);
   const palm = new THREE.Mesh(palmGeo, mats.skinMat);
   palm.position.set(0, -0.034, 0.004);
-  palm.castShadow = true;
   handGroup.add(palm);
 
   // Thumb (2 segments angled naturally inward)
@@ -458,7 +457,6 @@ export function buildSupritiRig(options?: {
     );
     lapel.position.set(side * 0.088, 0.34, 0.098);
     lapel.rotation.set(-0.12, side * 0.35, -side * 0.26);
-    lapel.castShadow = true;
     trimHigh.add(lapel);
 
     const zipTrack = new THREE.Mesh(

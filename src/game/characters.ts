@@ -96,7 +96,7 @@ interface ArchetypeMaterialSet {
   innerShirtMat: THREE.MeshStandardMaterial;
   pantsMat: THREE.MeshStandardMaterial;
   shoeMat: THREE.MeshStandardMaterial;
-  accentMat: THREE.MeshPhysicalMaterial;
+  accentMat: THREE.MeshStandardMaterial;
   browMat: THREE.MeshStandardMaterial;
   glowMat: THREE.MeshStandardMaterial;
   visorMat?: THREE.MeshStandardMaterial;
@@ -221,7 +221,7 @@ function getArchetypeMaterials(archetype: CharacterArchetype): ArchetypeMaterial
       roughness: 0.32,
       metalness: 0.16,
     }),
-    accentMat: new THREE.MeshPhysicalMaterial({
+    accentMat: new THREE.MeshStandardMaterial({
       color: palette.accent,
       roughness: 0.26,
       metalness: 0.72,

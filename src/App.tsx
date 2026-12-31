@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { GameEngine } from './game/GameEngine';
-import { GameSettings, HUDState, MISSIONS } from './game/types';
+import type { GameEngine } from './game/GameEngine';
+import { GameSettings, GraphicsQuality, HUDState, MISSIONS } from './game/types';
 import { MainMenu } from './components/MainMenu';
 import { GameHUD } from './components/GameHUD';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
@@ -102,7 +102,7 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>({
     viewMode: 'fps',
     cameraDistance: 4.8,
-    graphicsQuality: 'ultra',
+    graphicsQuality: 'high',
     weather: 'drizzle',
     timeOfDay: 'night',
     autoCycleTime: false,
@@ -119,14 +119,30 @@ export default function App() {
   useEffect(() => {
     let disposed = false;
     let engine: GameEngine | null = null;
-    const rafId = requestAnimationFrame(() => {
-      if (disposed || !canvasMountRef.current) return;
-      engine = new GameEngine(canvasMountRef.current, (nextHud) => {
-        setHud(nextHud);
-      });
-      engineRef.current = engine;
-      setSceneReady(true);
+    let rafId = 0;
+
+    // Defer importing and booting the heavy 3D engine until after the preloader paints
+    rafId = requestAnimationFrame(() => {
+      import('./game/GameEngine')
+        .then(({ GameEngine: EngineClass }) => {
+          if (disposed || !canvasMountRef.current) return;
+          engine = new EngineClass(
+            canvasMountRef.current,
+            (nextHud) => {
+              setHud(nextHud);
+            },
+            (recommended: GraphicsQuality) => {
+              setSettings((prev) => ({ ...prev, graphicsQuality: recommended }));
+            },
+          );
+          engineRef.current = engine;
+          setSceneReady(true);
+        })
+        .catch(() => {
+          // Keep preloader graceful if dynamic import is interrupted on unmount
+        });
     });
+
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);

@@ -10,6 +10,7 @@ import {
   ElevatorRideHud,
   GameMode,
   GameSettings,
+  GraphicsQuality,
   HUDState,
   KillFeedEntry,
   MISSIONS,
@@ -113,6 +114,12 @@ export class GameEngine {
   private container: HTMLElement;
   private onHudUpdate: (hud: HUDState) => void;
   private isSoftwareGl = false;
+  private isLowPowerGpu = false;
+  private onRecommendedQuality?: (quality: GraphicsQuality) => void;
+  private adaptiveDownscale = false;
+  private perfFrameSum = 0;
+  private perfFrameCount = 0;
+  private perfLowStreak = 0;
 
   private renderer!: THREE.WebGLRenderer;
   private scene!: THREE.Scene;
@@ -132,7 +139,6 @@ export class GameEngine {
   private rimLight!: THREE.DirectionalLight;
   private muzzleLight!: THREE.PointLight;
   private heroFillLight!: THREE.PointLight;
-  private heroRimLight!: THREE.PointLight;
   private baseSunIntensity = 0.72;
   private baseHemiIntensity = 0.45;
 
@@ -311,7 +317,7 @@ export class GameEngine {
   private settings: GameSettings = {
     viewMode: 'fps',
     cameraDistance: 4.4,
-    graphicsQuality: 'ultra',
+    graphicsQuality: 'high',
     weather: 'rain',
     timeOfDay: 'night',
     autoCycleTime: false,
@@ -331,46 +337,92 @@ export class GameEngine {
   private hudSyncTimer = 0;
   private menuOrbitAngle = 0.4;
 
-  constructor(container: HTMLElement, onHudUpdate: (hud: HUDState) => void) {
+  constructor(
+    container: HTMLElement,
+    onHudUpdate: (hud: HUDState) => void,
+    onRecommendedQuality?: (quality: GraphicsQuality) => void,
+  ) {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
+    this.onRecommendedQuality = onRecommendedQuality;
     this.initScene();
     this.bindEvents();
     this.emitHud();
     this.tick();
   }
 
-  private detectSoftwareWebGL(): boolean {
+  private probeGpuCapabilities(): { isSoftware: boolean; isLowPower: boolean } {
     try {
       const c = document.createElement('canvas');
-      const gl = c.getContext('webgl2');
-      if (!gl) return true;
+      const gl = c.getContext('webgl2') || c.getContext('webgl');
+      if (!gl) return { isSoftware: true, isLowPower: true };
       const ext = gl.getExtension('WEBGL_debug_renderer_info');
       const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
+      const gpu = String(gl.getParameter(param) || '');
       gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      const isSoftware = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      const isLowPower =
+        isSoftware ||
+        /Intel.*(HD|UHD|Iris)|HD Graphics|UHD Graphics|Radeon\(TM\) (Graphics|Vega [368])|GeForce (920|930|940|MX1|MX2|GT 7)|Mali|Adreno/i.test(
+          gpu,
+        );
+      return { isSoftware, isLowPower };
     } catch {
-      return false;
+      return { isSoftware: false, isLowPower: true };
     }
   }
 
+  private getTargetPixelRatio(quality: GraphicsQuality): number {
+    if (this.isSoftwareGl) return 1;
+    const dpr = window.devicePixelRatio || 1;
+    if (this.adaptiveDownscale) return quality === 'ultra' ? Math.min(dpr, 1.0) : 0.85;
+    if (quality === 'balanced') return 1;
+    if (quality === 'high') return this.isLowPowerGpu ? 1 : Math.min(dpr, 1.25);
+    return this.isLowPowerGpu ? Math.min(dpr, 1.15) : Math.min(dpr, 1.5);
+  }
+
+  private ensureComposer(): void {
+    if (this.composer || this.isSoftwareGl) return;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(w, h);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+      0.18,
+      0.4,
+      1.25,
+    );
+    this.composer.addPass(this.bloomPass);
+  }
+
   private initScene(): void {
-    this.isSoftwareGl = this.detectSoftwareWebGL();
+    const gpuCaps = this.probeGpuCapabilities();
+    this.isSoftwareGl = gpuCaps.isSoftware;
+    this.isLowPowerGpu = gpuCaps.isLowPower;
+
+    // Auto-select balanced rendering cost on Windows integrated/entry laptop GPUs (same scene & UI)
+    const initialQuality: GraphicsQuality =
+      this.isSoftwareGl || this.isLowPowerGpu ? 'balanced' : 'high';
+    this.settings.graphicsQuality = initialQuality;
+    this.onRecommendedQuality?.(initialQuality);
+
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isLowPowerGpu,
       powerPreference: 'high-performance',
     });
+    this.renderer.setPixelRatio(this.getTargetPixelRatio(initialQuality));
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.92;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && initialQuality !== 'balanced';
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -393,7 +445,8 @@ export class GameEngine {
     this.sunLight = new THREE.DirectionalLight(0x9ec5e8, 0.85);
     this.sunLight.position.set(42, 115, 36);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    const shadowSize = this.isLowPowerGpu ? 512 : 1024;
+    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 220;
     const d = 52;
@@ -411,11 +464,9 @@ export class GameEngine {
     this.muzzleLight = new THREE.PointLight(0x38bdf8, 0, 8, 2);
     this.scene.add(this.muzzleLight);
 
+    // Single pooled hero fill light (reuses directional rimLight instead of an extra scene-wide PointLight)
     this.heroFillLight = new THREE.PointLight(0xffe9d6, 0, 6.5, 2);
     this.scene.add(this.heroFillLight);
-
-    this.heroRimLight = new THREE.PointLight(0x9fd0ff, 0, 5.5, 2);
-    this.scene.add(this.heroRimLight);
 
     this.mats = createMaterialLibrary(this.renderer, this.isSoftwareGl);
     this.world = buildGameWorld(this.scene, this.mats, this.isSoftwareGl);
@@ -428,16 +479,9 @@ export class GameEngine {
     this.spawnEnemies();
     this.initParticlesAndVFX();
 
-    if (!this.isSoftwareGl) {
-      this.composer = new EffectComposer(this.renderer);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
-      this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
-        0.18,
-        0.4,
-        1.25,
-      );
-      this.composer.addPass(this.bloomPass);
+    // Only build multi-pass Bloom composer on capable GPUs (skipped on balanced/integrated laptops)
+    if (!this.isSoftwareGl && initialQuality !== 'balanced') {
+      this.ensureComposer();
       this.renderer.compile(this.scene, this.camera);
     }
 
@@ -730,8 +774,8 @@ export class GameEngine {
   }
 
   private initParticlesAndVFX(): void {
-    // Rain
-    const rainCount = 850;
+    // Rain (scaled particle density for smoother integrated laptop GPUs)
+    const rainCount = this.isSoftwareGl || this.isLowPowerGpu ? 420 : 850;
     this.rainPositions = new Float32Array(rainCount * 3);
     for (let i = 0; i < rainCount; i++) {
       this.rainPositions[i * 3] = (Math.random() - 0.5) * 65;
@@ -973,6 +1017,7 @@ export class GameEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
       this.composer.setSize(w, h);
     }
     if (this.bloomPass) {
@@ -1783,14 +1828,24 @@ export class GameEngine {
       this.timeHours = mapHours[partial.timeOfDay];
     }
     if (partial.graphicsQuality && !this.isSoftwareGl) {
-      const ratio =
-        partial.graphicsQuality === 'ultra'
-          ? Math.min(window.devicePixelRatio, 1.5)
-          : partial.graphicsQuality === 'high'
-            ? 1.2
-            : 1.0;
+      // Reset adaptive governor when player explicitly chooses a quality preset
+      this.adaptiveDownscale = false;
+      this.perfFrameSum = 0;
+      this.perfFrameCount = 0;
+      this.perfLowStreak = 0;
+
+      const ratio = this.getTargetPixelRatio(partial.graphicsQuality);
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
       this.renderer.setPixelRatio(ratio);
+      this.renderer.setSize(w, h);
       this.renderer.shadowMap.enabled = partial.graphicsQuality !== 'balanced';
+      if (partial.graphicsQuality !== 'balanced') {
+        this.ensureComposer();
+        this.composer?.setPixelRatio(ratio);
+        this.composer?.setSize(w, h);
+        this.bloomPass?.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+      }
     }
     this.applyTimeAndWeatherVisuals();
     this.emitHud();
@@ -2840,16 +2895,48 @@ export class GameEngine {
       this.world.setActiveFloorLight(this.playerFloor);
     }
 
-    if (this.composer && !this.isSoftwareGl && this.settings.graphicsQuality !== 'balanced') {
-      this.composer.render();
+    const useComposer =
+      this.composer &&
+      !this.isSoftwareGl &&
+      !this.adaptiveDownscale &&
+      this.settings.graphicsQuality !== 'balanced';
+    if (useComposer) {
+      this.composer!.render();
     } else {
       this.renderer.render(this.scene, this.camera);
     }
 
-    this.hudSyncTimer += rawDt;
-    if (this.hudSyncTimer >= 0.033) {
-      this.hudSyncTimer = 0;
-      this.emitHud();
+    // Automatic FPS governor: smoothly lowers resolution & bloom on struggling Windows laptops
+    if (!this.isSoftwareGl && !this.adaptiveDownscale && this.mode === 'playing') {
+      this.perfFrameSum += rawDt;
+      this.perfFrameCount++;
+      if (this.perfFrameCount >= 45) {
+        const avgDt = this.perfFrameSum / this.perfFrameCount;
+        this.perfFrameSum = 0;
+        this.perfFrameCount = 0;
+        if (avgDt > 0.032) {
+          this.perfLowStreak++;
+          if (this.perfLowStreak >= 2) {
+            this.adaptiveDownscale = true;
+            const w = this.container.clientWidth || window.innerWidth;
+            const h = this.container.clientHeight || window.innerHeight;
+            this.renderer.setPixelRatio(this.getTargetPixelRatio(this.settings.graphicsQuality));
+            this.renderer.setSize(w, h);
+          }
+        } else {
+          this.perfLowStreak = 0;
+        }
+      }
+    }
+
+    // Only emit continuous React HUD updates during active gameplay (prevents idle CPU churn on menus)
+    if (this.mode === 'playing') {
+      const hudInterval = this.isLowPowerGpu || this.adaptiveDownscale ? 0.05 : 0.033;
+      this.hudSyncTimer += rawDt;
+      if (this.hudSyncTimer >= hudInterval) {
+        this.hudSyncTimer = 0;
+        this.emitHud();
+      }
     }
 
     if (this.isSoftwareGl) {
@@ -4742,13 +4829,13 @@ export class GameEngine {
   }
 
   private updateHeroCharacterLights(): void {
-    if (!this.heroFillLight || !this.heroRimLight) return;
+    if (!this.heroFillLight) return;
     const activeHeroVisible =
       this.playerRig?.root.visible &&
       (this.mode === 'cutscene' || (this.mode === 'playing' && (this.settings.viewMode === 'tps' || this.isFinalBossBrawlActive() || this.finalTakedownTimer > 0)));
     if (!activeHeroVisible) {
       this.heroFillLight.intensity = 0;
-      this.heroRimLight.intensity = 0;
+      this.rimLight.intensity = 0.42;
       return;
     }
 
@@ -4762,15 +4849,10 @@ export class GameEngine {
       this.playerPos.y + 1.82,
       this.playerPos.z + fwdZ * 1.15 + rightZ * 0.65,
     );
-    this.heroRimLight.position.set(
-      this.playerPos.x - fwdX * 1.05 - rightX * 0.7,
-      this.playerPos.y + 2.02,
-      this.playerPos.z - fwdZ * 1.05 - rightZ * 0.7,
-    );
 
     const isCutscene = this.mode === 'cutscene' || this.finalTakedownTimer > 0;
     this.heroFillLight.intensity = isCutscene ? 1.55 : 0.75;
-    this.heroRimLight.intensity = isCutscene ? 1.15 : 0.6;
+    this.rimLight.intensity = isCutscene ? 0.78 : 0.52;
   }
 
   private updateParticlesAndTracers(dt: number): void {
@@ -5155,6 +5237,7 @@ export class GameEngine {
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.sound.dispose();
     this.mats.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

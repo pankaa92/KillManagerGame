@@ -9,10 +9,10 @@ export interface MaterialLibrary {
   executiveWalnut: THREE.MeshStandardMaterial;
   concreteWall: THREE.MeshStandardMaterial;
   interiorWall: THREE.MeshStandardMaterial;
-  curtainGlass: THREE.MeshPhysicalMaterial;
+  curtainGlass: THREE.MeshStandardMaterial;
   skyScraperFacade: THREE.MeshStandardMaterial;
-  brushedSteel: THREE.MeshPhysicalMaterial;
-  goldTrim: THREE.MeshPhysicalMaterial;
+  brushedSteel: THREE.MeshStandardMaterial;
+  goldTrim: THREE.MeshStandardMaterial;
   darkWoodDesk: THREE.MeshStandardMaterial;
   leatherChair: THREE.MeshStandardMaterial;
   screenGlow: THREE.MeshStandardMaterial;
@@ -50,7 +50,7 @@ export function createMaterialLibrary(
   renderer: THREE.WebGLRenderer,
   isSoftwareGl: boolean,
 ): MaterialLibrary {
-  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), isSoftwareGl ? 2 : 8);
+  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), isSoftwareGl ? 1 : 4);
   const disposables: Array<{ dispose: () => void }> = [];
 
   // 1. Asphalt Road Texture (fast ImageData aggregate noise + subtle tire sheen)
@@ -208,15 +208,14 @@ export function createMaterialLibrary(
     emissiveIntensity: 0.35,
   });
 
-  // 7. Architectural Curtain Glass (no transmission pass = eliminates 2x scene render per frame)
-  const curtainGlass = new THREE.MeshPhysicalMaterial({
+  // 7. Architectural Curtain Glass (fast PBR reflection without clearcoat/transmission multi-pass cost)
+  const curtainGlass = new THREE.MeshStandardMaterial({
     color: new THREE.Color('#6fb2db'),
-    metalness: 0.14,
+    metalness: 0.22,
     roughness: 0.08,
+    envMapIntensity: 1.35,
     transparent: true,
     opacity: isSoftwareGl ? 0.28 : 0.24,
-    clearcoat: 0.75,
-    clearcoatRoughness: 0.08,
     depthWrite: false,
   });
 
@@ -232,18 +231,16 @@ export function createMaterialLibrary(
     metalness: 0.04,
   });
 
-  const brushedSteel = new THREE.MeshPhysicalMaterial({
+  const brushedSteel = new THREE.MeshStandardMaterial({
     color: 0xc2c8d1,
-    metalness: 0.92,
+    metalness: 0.9,
     roughness: 0.22,
-    anisotropy: 0.75,
   });
 
-  const goldTrim = new THREE.MeshPhysicalMaterial({
+  const goldTrim = new THREE.MeshStandardMaterial({
     color: 0xd9a441,
-    metalness: 0.95,
+    metalness: 0.94,
     roughness: 0.16,
-    anisotropy: 0.8,
   });
 
   const darkWoodDesk = new THREE.MeshStandardMaterial({

@@ -251,6 +251,8 @@ export function buildGameWorld(
     tower.position.set(x, h / 2, z);
     tower.castShadow = false;
     tower.receiveShadow = false;
+    tower.matrixAutoUpdate = false;
+    tower.updateMatrix();
     scene.add(tower);
     cameraCollisionMeshes.push(tower);
     colliders.push({
@@ -1521,6 +1523,25 @@ export function buildGameWorld(
       });
     });
   });
+
+  // Freeze static architectural matrices so the CPU skips multiplying hundreds of stationary meshes per frame
+  const dynamicBldgObjects = new Set<THREE.Object3D>([
+    slidingDoorLeft,
+    slidingDoorRight,
+    elevatorCab,
+    safeDoor,
+    ...execProps.map((ep) => ep.mesh),
+    ...destructibles.map((dp) => dp.mesh),
+    ...pickups.map((pk) => pk.mesh),
+  ]);
+  for (const child of bldgGroup.children) {
+    if (dynamicBldgObjects.has(child)) continue;
+    child.traverse((obj) => {
+      if (dynamicBldgObjects.has(obj)) return;
+      obj.matrixAutoUpdate = false;
+      obj.updateMatrix();
+    });
+  }
 
   return {
     colliders,
