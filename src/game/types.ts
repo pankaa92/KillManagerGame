@@ -16,6 +16,66 @@ export type WeatherType = 'clear' | 'drizzle' | 'rain';
 
 export type GraphicsQuality = 'ultra' | 'high' | 'balanced';
 
+export interface RenderFeatureFlags {
+  proceduralNoise: boolean;
+  normalMaps: boolean;
+  roughnessMap: boolean;
+  ambientOcclusion: boolean;
+  hdri: boolean;
+  softShadows: boolean;
+  planarReflection: boolean;
+  subsurfaceScattering: boolean;
+  particles: boolean;
+  volumetricLight: boolean;
+  motionBlur: boolean;
+  colorGrade: boolean;
+}
+
+export const RENDER_FEATURE_PRESETS: Record<GraphicsQuality, RenderFeatureFlags> = {
+  balanced: {
+    proceduralNoise: true,
+    normalMaps: true,
+    roughnessMap: true,
+    ambientOcclusion: false,
+    hdri: true,
+    softShadows: false,
+    planarReflection: false,
+    subsurfaceScattering: false,
+    particles: true,
+    volumetricLight: false,
+    motionBlur: false,
+    colorGrade: false,
+  },
+  high: {
+    proceduralNoise: true,
+    normalMaps: true,
+    roughnessMap: true,
+    ambientOcclusion: true,
+    hdri: true,
+    softShadows: true,
+    planarReflection: false,
+    subsurfaceScattering: true,
+    particles: true,
+    volumetricLight: true,
+    motionBlur: false,
+    colorGrade: true,
+  },
+  ultra: {
+    proceduralNoise: true,
+    normalMaps: true,
+    roughnessMap: true,
+    ambientOcclusion: true,
+    hdri: true,
+    softShadows: true,
+    planarReflection: true,
+    subsurfaceScattering: true,
+    particles: true,
+    volumetricLight: true,
+    motionBlur: true,
+    colorGrade: true,
+  },
+};
+
 export type ProjectorSlideMode = 'corporate' | 'memes' | 'exposed';
 
 export type ActiveChallengeType = 'm3_vault_decrypt' | 'm4_syndicate_choice' | 'm5_ending_choice';
@@ -38,6 +98,7 @@ export interface GameSettings {
   viewMode: CameraViewMode;
   cameraDistance: number;
   graphicsQuality: GraphicsQuality;
+  renderFeatures: RenderFeatureFlags;
   weather: WeatherType;
   timeOfDay: TimeOfDay;
   autoCycleTime: boolean;

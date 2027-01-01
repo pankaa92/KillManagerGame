@@ -19,6 +19,8 @@ export interface MaterialLibrary {
   projectorScreenMat: THREE.MeshStandardMaterial;
   updateProjectorSlide: (mode: ProjectorSlideMode) => void;
   setRainWetness: (wetness: number) => void;
+  setProceduralNoiseEnabled: (enabled: boolean) => void;
+  setRoughnessMapsEnabled: (enabled: boolean) => void;
   dispose: () => void;
 }
 
@@ -375,6 +377,38 @@ export function createMaterialLibrary(
       asphalt.metalness = THREE.MathUtils.lerp(0.08, 0.35, wetness);
       sidewalk.roughness = THREE.MathUtils.lerp(0.78, 0.25, wetness);
     },
+    setProceduralNoiseEnabled: (() => {
+      let current = true;
+      return (enabled: boolean) => {
+        if (enabled === current) return;
+        current = enabled;
+        asphalt.map = enabled ? asphaltTex : null;
+        sidewalk.map = enabled ? paverTex : null;
+        marbleLobby.map = enabled ? marbleTex : null;
+        officeCarpet.map = enabled ? carpetTex : null;
+        executiveWalnut.map = enabled ? walnutTex : null;
+        skyScraperFacade.map = enabled ? facadeTex : null;
+        skyScraperFacade.emissiveMap = enabled ? facadeTex : null;
+        asphalt.needsUpdate = true;
+        sidewalk.needsUpdate = true;
+        marbleLobby.needsUpdate = true;
+        officeCarpet.needsUpdate = true;
+        executiveWalnut.needsUpdate = true;
+        skyScraperFacade.needsUpdate = true;
+      };
+    })(),
+    setRoughnessMapsEnabled: (() => {
+      let current = true;
+      return (enabled: boolean) => {
+        if (enabled === current) return;
+        current = enabled;
+        marbleLobby.roughness = enabled ? 0.52 : 0.72;
+        executiveWalnut.roughness = enabled ? 0.38 : 0.68;
+        darkWoodDesk.roughness = enabled ? 0.4 : 0.72;
+        leatherChair.roughness = enabled ? 0.45 : 0.78;
+        brushedSteel.roughness = enabled ? 0.22 : 0.48;
+      };
+    })(),
     dispose: () => {
       disposables.forEach((d) => d.dispose());
     },

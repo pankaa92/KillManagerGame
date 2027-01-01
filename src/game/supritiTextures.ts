@@ -508,3 +508,59 @@ export function getSupritiMaterials(): SupritiMaterialSet {
 
   return cachedSupritiMaterials;
 }
+
+let lastSupritiFlags = { normalMaps: true, roughnessMap: true, subsurfaceScattering: true };
+let savedRoughnessMaps: {
+  skin: THREE.Texture | null;
+  hair: THREE.Texture | null;
+  jacket: THREE.Texture | null;
+  boots: THREE.Texture | null;
+} | null = null;
+
+export function applySupritiRenderFeatures(opts: {
+  normalMaps: boolean;
+  roughnessMap: boolean;
+  subsurfaceScattering: boolean;
+}): void {
+  if (!cachedSupritiMaterials) return;
+  const m = cachedSupritiMaterials;
+
+  if (!savedRoughnessMaps) {
+    savedRoughnessMaps = {
+      skin: m.skinMat.roughnessMap,
+      hair: m.hairMat.roughnessMap,
+      jacket: m.jacketLeatherMat.roughnessMap,
+      boots: m.bootLeatherMat.roughnessMap,
+    };
+  }
+
+  if (opts.normalMaps !== lastSupritiFlags.normalMaps) {
+    const s = opts.normalMaps ? 1 : 0;
+    m.skinMat.normalScale.set(0.45 * s, 0.45 * s);
+    m.hairMat.normalScale.set(0.7 * s, 0.7 * s);
+    m.hairStrandMat.normalScale.set(0.65 * s, 0.65 * s);
+    m.jacketLeatherMat.normalScale.set(0.85 * s, 0.85 * s);
+    m.innerTopMat.normalScale.set(0.45 * s, 0.45 * s);
+    m.jeansMat.normalScale.set(0.6 * s, 0.6 * s);
+    m.bootLeatherMat.normalScale.set(0.75 * s, 0.75 * s);
+  }
+
+  if (opts.roughnessMap !== lastSupritiFlags.roughnessMap && savedRoughnessMaps) {
+    m.skinMat.roughnessMap = opts.roughnessMap ? savedRoughnessMaps.skin : null;
+    m.hairMat.roughnessMap = opts.roughnessMap ? savedRoughnessMaps.hair : null;
+    m.jacketLeatherMat.roughnessMap = opts.roughnessMap ? savedRoughnessMaps.jacket : null;
+    m.bootLeatherMat.roughnessMap = opts.roughnessMap ? savedRoughnessMaps.boots : null;
+    m.skinMat.needsUpdate = true;
+    m.hairMat.needsUpdate = true;
+    m.jacketLeatherMat.needsUpdate = true;
+    m.bootLeatherMat.needsUpdate = true;
+  }
+
+  if (opts.subsurfaceScattering !== lastSupritiFlags.subsurfaceScattering) {
+    m.skinMat.sheen = opts.subsurfaceScattering ? 0.42 : 0;
+    m.hairMat.sheen = opts.subsurfaceScattering ? 0.55 : 0;
+    m.hairStrandMat.sheen = opts.subsurfaceScattering ? 0.62 : 0;
+  }
+
+  lastSupritiFlags = { ...opts };
+}

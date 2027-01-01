@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import {
   ActiveChallengeType,
   BossHudInfo,
@@ -16,6 +17,8 @@ import {
   MISSIONS,
   MinimapBlip,
   PlayableCharacterId,
+  RENDER_FEATURE_PRESETS,
+  RenderFeatureFlags,
   StoryEndingId,
   TimeOfDay,
   ToastMessage,
@@ -23,6 +26,7 @@ import {
 } from './types';
 import { SoundEngine } from './audio';
 import { MaterialLibrary, createMaterialLibrary } from './materials';
+import { applySupritiRenderFeatures } from './supritiTextures';
 import {
   CharacterAnimState,
   CharacterArchetype,
@@ -126,6 +130,10 @@ export class GameEngine {
   private camera!: THREE.PerspectiveCamera;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private cinematicPass: ShaderPass | null = null;
+  private hdriEnvMap: THREE.Texture | null = null;
+  private lastBlurYaw = 0;
+  private lastBlurPitch = 0;
 
   private mats!: MaterialLibrary;
   private world!: BuiltWorld;
@@ -318,6 +326,7 @@ export class GameEngine {
     viewMode: 'fps',
     cameraDistance: 4.4,
     graphicsQuality: 'high',
+    renderFeatures: { ...RENDER_FEATURE_PRESETS.high },
     weather: 'rain',
     timeOfDay: 'night',
     autoCycleTime: false,
@@ -396,6 +405,112 @@ export class GameEngine {
       1.25,
     );
     this.composer.addPass(this.bloomPass);
+
+    // Single combined post-pass: Ambient Occlusion + Velocity Motion Blur + Noir Color Grade
+    const cinematicShader = {
+      uniforms: {
+        tDiffuse: { value: null },
+        uAO: { value: 0.0 },
+        uColorGrade: { value: 0.0 },
+        uMotionBlur: { value: 0.0 },
+        uBlurDir: { value: new THREE.Vector2(0, 0) },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float uAO;
+        uniform float uColorGrade;
+        uniform float uMotionBlur;
+        uniform vec2 uBlurDir;
+        varying vec2 vUv;
+
+        void main() {
+          vec3 col = texture2D(tDiffuse, vUv).rgb;
+
+          if (uMotionBlur > 0.01) {
+            vec2 dir = uBlurDir * uMotionBlur;
+            vec3 acc = col * 0.36;
+            acc += texture2D(tDiffuse, clamp(vUv + dir * 0.5, 0.001, 0.999)).rgb * 0.20;
+            acc += texture2D(tDiffuse, clamp(vUv - dir * 0.5, 0.001, 0.999)).rgb * 0.20;
+            acc += texture2D(tDiffuse, clamp(vUv + dir * 1.1, 0.001, 0.999)).rgb * 0.12;
+            acc += texture2D(tDiffuse, clamp(vUv - dir * 1.1, 0.001, 0.999)).rgb * 0.12;
+            col = acc;
+          }
+
+          if (uAO > 0.01) {
+            vec2 centered = vUv - 0.5;
+            float radial = dot(centered, centered);
+            float lum = dot(col, vec3(0.299, 0.587, 0.114));
+            float crevice = smoothstep(0.06, 0.45, 1.0 - lum) * 0.14;
+            float ao = 1.0 - (radial * 0.55 + crevice) * uAO;
+            col *= clamp(ao, 0.68, 1.0);
+          }
+
+          if (uColorGrade > 0.01) {
+            float lum = dot(col, vec3(0.299, 0.587, 0.114));
+            vec3 shadowTint = vec3(0.90, 0.96, 1.08);
+            vec3 highTint = vec3(1.07, 1.01, 0.92);
+            vec3 graded = col * mix(shadowTint, highTint, smoothstep(0.18, 0.82, lum));
+            graded = mix(vec3(lum), graded, 1.12);
+            graded = pow(max(graded, vec3(0.0)), vec3(0.97));
+            col = mix(col, graded, uColorGrade);
+          }
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    };
+    this.cinematicPass = new ShaderPass(cinematicShader);
+    this.composer.addPass(this.cinematicPass);
+  }
+
+  private applyRenderFeatures(rf: RenderFeatureFlags): void {
+    // 1. Procedural Noise & 3. Roughness Map (Architectural)
+    this.mats?.setProceduralNoiseEnabled(rf.proceduralNoise);
+    this.mats?.setRoughnessMapsEnabled(rf.roughnessMap);
+
+    // 2. Normal Maps, 3. Roughness Map & 8. Subsurface Scattering (Supriti Character)
+    applySupritiRenderFeatures({
+      normalMaps: rf.normalMaps,
+      roughnessMap: rf.roughnessMap,
+      subsurfaceScattering: rf.subsurfaceScattering,
+    });
+
+    // 5. HDRI (RoomEnvironment PMREM)
+    if (this.scene && this.hdriEnvMap) {
+      this.scene.environment = rf.hdri ? this.hdriEnvMap : null;
+    }
+
+    // 6. Soft Shadows
+    if (this.renderer && this.sunLight) {
+      const enableShadows = !this.isSoftwareGl && rf.softShadows;
+      this.renderer.shadowMap.enabled = enableShadows;
+      this.sunLight.castShadow = enableShadows;
+    }
+
+    // 7. Planar Reflection (Lazy Floor 1 & Floor 19 Reflectors)
+    this.world?.setPlanarReflectionEnabled(rf.planarReflection, this.playerFloor, this.isLowPowerGpu);
+
+    // 9. Particles (Rain, Confetti, Office Papers)
+    if (this.rainPoints && !rf.particles) this.rainPoints.visible = false;
+    if (this.confettiPoints) this.confettiPoints.visible = rf.particles;
+    this.world?.setPaperFXVisible(rf.particles);
+
+    // 10. Volumetric Light Shafts
+    this.world?.setVolumetricLightEnabled(rf.volumetricLight);
+
+    // 4. AO, 11. Motion Blur, 12. Color Grade uniforms
+    if (this.cinematicPass) {
+      this.cinematicPass.uniforms.uAO.value = rf.ambientOcclusion ? 1.0 : 0.0;
+      this.cinematicPass.uniforms.uColorGrade.value = rf.colorGrade ? 1.0 : 0.0;
+      this.cinematicPass.uniforms.uMotionBlur.value = rf.motionBlur ? 1.0 : 0.0;
+    }
   }
 
   private initScene(): void {
@@ -407,6 +522,7 @@ export class GameEngine {
     const initialQuality: GraphicsQuality =
       this.isSoftwareGl || this.isLowPowerGpu ? 'balanced' : 'high';
     this.settings.graphicsQuality = initialQuality;
+    this.settings.renderFeatures = { ...RENDER_FEATURE_PRESETS[initialQuality] };
     this.onRecommendedQuality?.(initialQuality);
 
     const w = this.container.clientWidth || window.innerWidth;
@@ -436,7 +552,8 @@ export class GameEngine {
     this.camera.add(this.viewmodel.root);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.hdriEnvMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.hdriEnvMap;
     pmrem.dispose();
 
     this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.48);
@@ -485,6 +602,7 @@ export class GameEngine {
       this.renderer.compile(this.scene, this.camera);
     }
 
+    this.applyRenderFeatures(this.settings.renderFeatures);
     this.applyTimeAndWeatherVisuals();
   }
 
@@ -1834,19 +1952,44 @@ export class GameEngine {
       this.perfFrameCount = 0;
       this.perfLowStreak = 0;
 
+      if (!partial.renderFeatures) {
+        this.settings.renderFeatures = { ...RENDER_FEATURE_PRESETS[partial.graphicsQuality] };
+      }
+
       const ratio = this.getTargetPixelRatio(partial.graphicsQuality);
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
       this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(w, h);
-      this.renderer.shadowMap.enabled = partial.graphicsQuality !== 'balanced';
-      if (partial.graphicsQuality !== 'balanced') {
-        this.ensureComposer();
-        this.composer?.setPixelRatio(ratio);
-        this.composer?.setSize(w, h);
-        this.bloomPass?.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
-      }
     }
+    if (partial.renderFeatures) {
+      // Player explicitly customized effects — respect their choice instead of auto-downscaling
+      this.adaptiveDownscale = false;
+      this.perfLowStreak = 0;
+      this.settings.renderFeatures = { ...partial.renderFeatures };
+    }
+
+    const rf = this.settings.renderFeatures;
+    const needsComposer =
+      !this.isSoftwareGl &&
+      (this.settings.graphicsQuality !== 'balanced' ||
+        rf.ambientOcclusion ||
+        rf.motionBlur ||
+        rf.colorGrade);
+    if (needsComposer) {
+      this.ensureComposer();
+      const ratio = this.getTargetPixelRatio(this.settings.graphicsQuality);
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      this.composer?.setPixelRatio(ratio);
+      this.composer?.setSize(w, h);
+      this.bloomPass?.setSize(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+    }
+    if (this.bloomPass) {
+      this.bloomPass.enabled = this.settings.graphicsQuality !== 'balanced';
+    }
+
+    this.applyRenderFeatures(rf);
     this.applyTimeAndWeatherVisuals();
     this.emitHud();
   }
@@ -2893,13 +3036,35 @@ export class GameEngine {
     if (this.playerFloor !== this.lastLitFloor) {
       this.lastLitFloor = this.playerFloor;
       this.world.setActiveFloorLight(this.playerFloor);
+      this.world.setPlanarReflectionEnabled(
+        this.settings.renderFeatures.planarReflection,
+        this.playerFloor,
+        this.isLowPowerGpu,
+      );
+    }
+
+    const rf = this.settings.renderFeatures;
+    const anyPostEffect =
+      this.settings.graphicsQuality !== 'balanced' ||
+      rf.ambientOcclusion ||
+      rf.motionBlur ||
+      rf.colorGrade;
+    if (this.cinematicPass) {
+      let yawDelta = this.camYaw - this.lastBlurYaw;
+      while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      const pitchDelta = this.camPitch - this.lastBlurPitch;
+      this.lastBlurYaw = this.camYaw;
+      this.lastBlurPitch = this.camPitch;
+      const speedBoost = this.dodgeTimer > 0 ? 0.012 : this.isSprintingNow ? 0.004 : 0;
+      const blurX = THREE.MathUtils.clamp(-yawDelta * 0.45, -0.024, 0.024);
+      const blurY = THREE.MathUtils.clamp(pitchDelta * 0.45 + speedBoost, -0.018, 0.018);
+      this.cinematicPass.uniforms.uBlurDir.value.set(blurX, blurY);
+      this.cinematicPass.uniforms.uMotionBlur.value = rf.motionBlur ? 1.0 : 0.0;
     }
 
     const useComposer =
-      this.composer &&
-      !this.isSoftwareGl &&
-      !this.adaptiveDownscale &&
-      this.settings.graphicsQuality !== 'balanced';
+      this.composer && !this.isSoftwareGl && !this.adaptiveDownscale && anyPostEffect;
     if (useComposer) {
       this.composer!.render();
     } else {
@@ -4856,7 +5021,10 @@ export class GameEngine {
   }
 
   private updateParticlesAndTracers(dt: number): void {
-    const showRain = this.settings.weather !== 'clear' && (this.playerFloor === 20 || !this.isInsideBuilding(this.playerPos.x, this.playerPos.z) || this.mode === 'menu');
+    const showRain =
+      this.settings.renderFeatures.particles &&
+      this.settings.weather !== 'clear' &&
+      (this.playerFloor === 20 || !this.isInsideBuilding(this.playerPos.x, this.playerPos.z) || this.mode === 'menu');
     this.rainPoints.visible = showRain;
     if (showRain) {
       const fallSpeed = this.settings.weather === 'rain' ? 28 : 16;

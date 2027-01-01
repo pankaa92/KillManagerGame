@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 import { MaterialLibrary } from './materials';
 import { VehicleObject, createSportsSedan } from './vehicles';
 
@@ -114,6 +115,9 @@ export interface BuiltWorld {
   rooftopConfettiOrigin: THREE.Vector3;
   safeDoor: THREE.Mesh;
   setHighContrastSigns: (enabled: boolean) => void;
+  setVolumetricLightEnabled: (enabled: boolean) => void;
+  setPlanarReflectionEnabled: (enabled: boolean, floor: number, isLowPower: boolean) => void;
+  setPaperFXVisible: (enabled: boolean) => void;
   spawnDynamicPickup: (x: number, floor: number, z: number, kind: 'health' | 'ammo') => void;
 }
 
@@ -1524,6 +1528,122 @@ export function buildGameWorld(
     });
   });
 
+  // =========================================================================
+  // 14. VOLUMETRIC LIGHT SHAFTS & LAZY PLANAR FLOOR REFLECTIONS
+  // =========================================================================
+  const volumetricGroup = new THREE.Group();
+  const makeVolBeamMat = (colorHex: number, opacity: number) =>
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(colorHex) },
+        uOpacity: { value: opacity },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float vert = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.08, vUv.y);
+          float horiz = sin(vUv.x * 3.14159265);
+          float alpha = vert * horiz * horiz * uOpacity;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+  // Grand Lobby (Floor 1) front entrance shafts
+  const lobbyRayMat = makeVolBeamMat(0xffdca8, 0.12);
+  const f1RayY = FLOOR_HEIGHTS[1];
+  [-3.8, 0, 3.8].forEach((rx) => {
+    const shaft = new THREE.Mesh(new THREE.ConeGeometry(2.6, 8.5, 16, 1, true), lobbyRayMat);
+    shaft.position.set(rx, f1RayY + 2.8, 7.2);
+    shaft.rotation.x = -0.68;
+    volumetricGroup.add(shaft);
+  });
+
+  // Executive Office (Floor 19) panoramic amber-slate beams
+  const execRayMat = makeVolBeamMat(0xf5b971, 0.14);
+  [-5.2, 2.2].forEach((rx) => {
+    const shaft = new THREE.Mesh(new THREE.ConeGeometry(2.8, 9.2, 16, 1, true), execRayMat);
+    shaft.position.set(rx, f19Y + 2.9, 6.2);
+    shaft.rotation.x = -0.78;
+    shaft.rotation.z = rx < 0 ? 0.18 : -0.18;
+    volumetricGroup.add(shaft);
+  });
+
+  // Rooftop (Floor 20) angled sky searchlights
+  const roofRayMat = makeVolBeamMat(0x7dd3fc, 0.16);
+  [[-10.5, -10.5, 0.25], [10.5, -10.5, -0.25]].forEach(([sx, sz, tilt]) => {
+    const beam = new THREE.Mesh(new THREE.ConeGeometry(2.4, 24, 16, 1, true), roofRayMat);
+    beam.position.set(sx, f20Y + 11.5, sz);
+    beam.rotation.z = tilt;
+    beam.rotation.x = 0.18;
+    volumetricGroup.add(beam);
+  });
+  volumetricGroup.visible = false;
+  scene.add(volumetricGroup);
+
+  // Lazy Planar Floor Reflectors (only instantiated if user enables Planar Reflection)
+  let lobbyReflector: Reflector | null = null;
+  let execReflector: Reflector | null = null;
+  const setPlanarReflectionEnabled = (enabled: boolean, floor: number, isLowPower: boolean) => {
+    if (!enabled) {
+      if (lobbyReflector) lobbyReflector.visible = false;
+      if (execReflector) execReflector.visible = false;
+      return;
+    }
+    const res = isLowPower ? 256 : 512;
+    if (floor === 1) {
+      if (!lobbyReflector) {
+        lobbyReflector = new Reflector(new THREE.PlaneGeometry(24, 20), {
+          clipBias: 0.004,
+          textureWidth: res,
+          textureHeight: res,
+          color: 0x334155,
+        });
+        lobbyReflector.rotation.x = -Math.PI / 2;
+        lobbyReflector.position.set(0, FLOOR_HEIGHTS[1] + 0.015, 0);
+        const rMat = lobbyReflector.material as THREE.ShaderMaterial;
+        rMat.transparent = true;
+        rMat.opacity = 0.32;
+        scene.add(lobbyReflector);
+      }
+      lobbyReflector.visible = true;
+      if (execReflector) execReflector.visible = false;
+    } else if (floor === 19) {
+      if (!execReflector) {
+        execReflector = new Reflector(new THREE.PlaneGeometry(24, 21), {
+          clipBias: 0.004,
+          textureWidth: res,
+          textureHeight: res,
+          color: 0x473527,
+        });
+        execReflector.rotation.x = -Math.PI / 2;
+        execReflector.position.set(0, f19Y + 0.015, -1);
+        const rMat = execReflector.material as THREE.ShaderMaterial;
+        rMat.transparent = true;
+        rMat.opacity = 0.28;
+        scene.add(execReflector);
+      }
+      execReflector.visible = true;
+      if (lobbyReflector) lobbyReflector.visible = false;
+    } else {
+      if (lobbyReflector) lobbyReflector.visible = false;
+      if (execReflector) execReflector.visible = false;
+    }
+  };
+
   // Freeze static architectural matrices so the CPU skips multiplying hundreds of stationary meshes per frame
   const dynamicBldgObjects = new Set<THREE.Object3D>([
     slidingDoorLeft,
@@ -1572,6 +1692,13 @@ export function buildGameWorld(
     safeDoor,
     setHighContrastSigns: (enabled: boolean) => {
       signUpdaters.forEach((fn) => fn(enabled));
+    },
+    setVolumetricLightEnabled: (enabled: boolean) => {
+      volumetricGroup.visible = enabled;
+    },
+    setPlanarReflectionEnabled,
+    setPaperFXVisible: (enabled: boolean) => {
+      paperMesh.visible = enabled;
     },
     spawnDynamicPickup,
   };

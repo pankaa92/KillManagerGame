@@ -4,26 +4,124 @@ import {
   CloudRain,
   Code2,
   Compass,
+  Droplets,
   ExternalLink,
+  FlipHorizontal2,
   Info,
+  Layers,
   Mail,
   Monitor,
+  Palette,
   Shield,
+  SlidersHorizontal,
+  Sparkles,
   Sun,
+  SunMedium,
   Users,
   Volume2,
+  Waves,
+  Wind,
   X,
 } from 'lucide-react';
-import { GameSettings, GraphicsQuality, TimeOfDay, WeatherType } from '../game/types';
+import {
+  GameSettings,
+  GraphicsQuality,
+  RENDER_FEATURE_PRESETS,
+  RenderFeatureFlags,
+  TimeOfDay,
+  WeatherType,
+} from '../game/types';
+
+type SettingsTab = 'settings' | 'rendering' | 'cast' | 'about';
 
 interface PauseSettingsModalProps {
   isPausedInGame: boolean;
-  initialTab?: 'settings' | 'cast' | 'about';
+  initialTab?: SettingsTab;
   settings: GameSettings;
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
   onResume: () => void;
   onReturnToMenu: () => void;
 }
+
+const RENDER_FEATURE_ITEMS: Array<{
+  key: keyof RenderFeatureFlags;
+  label: string;
+  desc: string;
+  icon: React.FC<{ className?: string }>;
+}> = [
+  {
+    key: 'proceduralNoise',
+    label: 'Procedural Noise',
+    desc: 'Generated asphalt, marble, carpet, and concrete grain.',
+    icon: Waves,
+  },
+  {
+    key: 'normalMaps',
+    label: 'Normal Maps',
+    desc: 'Surface micro-relief for pores, hair strands, and seams.',
+    icon: Layers,
+  },
+  {
+    key: 'roughnessMap',
+    label: 'Roughness Map',
+    desc: 'Varied matte cloth versus satin leather and wet stone.',
+    icon: Droplets,
+  },
+  {
+    key: 'ambientOcclusion',
+    label: 'Ambient Occlusion',
+    desc: 'Soft crevice shading and grounded contact depth.',
+    icon: Shield,
+  },
+  {
+    key: 'hdri',
+    label: 'HDRI',
+    desc: 'Studio environment lighting for realistic metal and glass.',
+    icon: SunMedium,
+  },
+  {
+    key: 'softShadows',
+    label: 'Soft Shadows',
+    desc: 'Filtered real-time directional shadows across floors.',
+    icon: Sun,
+  },
+  {
+    key: 'planarReflection',
+    label: 'Planar Reflection',
+    desc: 'Live mirror floor reflections in Lobby & Executive Suite.',
+    icon: FlipHorizontal2,
+  },
+  {
+    key: 'subsurfaceScattering',
+    label: 'Subsurface Scattering',
+    desc: 'Warm dermal skin wrap and translucent hair highlights.',
+    icon: Sparkles,
+  },
+  {
+    key: 'particles',
+    label: 'Particles',
+    desc: 'Atmospheric rain, impact sparks, confetti, and papers.',
+    icon: CloudRain,
+  },
+  {
+    key: 'volumetricLight',
+    label: 'Volumetric Light',
+    desc: 'Diagonal god-ray light shafts through glass and rooftop.',
+    icon: Sun,
+  },
+  {
+    key: 'motionBlur',
+    label: 'Motion Blur',
+    desc: 'Velocity-driven streak during rapid turns and dodges.',
+    icon: Wind,
+  },
+  {
+    key: 'colorGrade',
+    label: 'Color Grade',
+    desc: 'Noir split-tone contrast balancing cool shadows and amber.',
+    icon: Palette,
+  },
+];
 
 const CAST_PROFILES = [
   {
@@ -68,22 +166,32 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
   onResume,
   onReturnToMenu,
 }) => {
-  const [activeTab, setActiveTab] = useState<'settings' | 'cast' | 'about'>(initialTab);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
 
   const times: TimeOfDay[] = ['morning', 'noon', 'sunset', 'night'];
   const weathers: WeatherType[] = ['clear', 'drizzle', 'rain'];
   const qualities: GraphicsQuality[] = ['ultra', 'high', 'balanced'];
+  const enabledFxCount = Object.values(settings.renderFeatures).filter(Boolean).length;
+
+  const toggleFeature = (key: keyof RenderFeatureFlags) => {
+    onUpdateSettings({
+      renderFeatures: {
+        ...settings.renderFeatures,
+        [key]: !settings.renderFeatures[key],
+      },
+    });
+  };
 
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center p-4 bg-[#07090e]/85 pointer-events-auto">
-      <div className="w-full max-w-2xl bg-[#10141f] border border-white/15 rounded-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto shadow-2xl">
+      <div className="w-full max-w-3xl bg-[#10141f] border border-white/15 rounded-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto shadow-2xl">
         <div className="flex items-center justify-between border-b border-white/10 pb-4 gap-3">
           <div>
             <h2 className="font-display text-2xl font-bold text-white">
               {isPausedInGame ? 'Game Paused' : 'Settings & Cast'}
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Adjust camera, weather, audio, and view ApexCore character dossiers
+              Adjust camera, rendering effects, weather, audio, and character dossiers
             </p>
           </div>
           <button
@@ -97,46 +205,147 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
         </div>
 
         {/* Section Tabs */}
-        <div className="grid grid-cols-3 gap-2 p-1 bg-[#090c14] border border-white/10 rounded-xl">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-[#090c14] border border-white/10 rounded-xl">
           <button
             type="button"
             onClick={() => setActiveTab('settings')}
-            className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-2 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'settings'
                 ? 'bg-amber-400 text-zinc-950'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
-            <Shield className="w-3.5 h-3.5" />
-            <span>Controls &amp; Environment</span>
+            <Shield className="w-3.5 h-3.5 shrink-0" />
+            <span>Controls &amp; Env</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('rendering')}
+            className={`flex items-center justify-center gap-2 py-2 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'rendering'
+                ? 'bg-amber-400 text-zinc-950'
+                : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span>Rendering</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('cast')}
-            className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-2 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'cast'
                 ? 'bg-amber-400 text-zinc-950'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
-            <Users className="w-3.5 h-3.5" />
-            <span>Characters &amp; Cast</span>
+            <Users className="w-3.5 h-3.5 shrink-0" />
+            <span>Cast</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('about')}
-            className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-2 py-2 px-2 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'about'
                 ? 'bg-amber-400 text-zinc-950'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
-            <Info className="w-3.5 h-3.5" />
+            <Info className="w-3.5 h-3.5 shrink-0" />
             <span>About</span>
           </button>
         </div>
 
-        {activeTab === 'about' ? (
+        {activeTab === 'rendering' ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-3 pb-3 border-b border-white/10">
+              <div>
+                <h3 className="font-display text-lg font-bold text-white">
+                  Rendering Effects
+                </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {enabledFxCount} of 12 active · Toggle individual graphics passes or pick a preset
+                </p>
+              </div>
+              <div className="flex items-center gap-1 p-1 bg-[#090c14] border border-white/10 rounded-lg">
+                {(
+                  [
+                    { id: 'balanced', label: 'Smooth Laptop' },
+                    { id: 'high', label: 'Balanced' },
+                    { id: 'ultra', label: 'Cinematic' },
+                  ] as Array<{ id: GraphicsQuality; label: string }>
+                ).map((preset) => {
+                  const active = settings.graphicsQuality === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          graphicsQuality: preset.id,
+                          renderFeatures: { ...RENDER_FEATURE_PRESETS[preset.id] },
+                        })
+                      }
+                      className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-400 text-zinc-950'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {RENDER_FEATURE_ITEMS.map(({ key, label, desc, icon: Icon }) => {
+                const enabled = settings.renderFeatures[key];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => toggleFeature(key)}
+                    aria-pressed={enabled}
+                    className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between gap-3 ${
+                      enabled
+                        ? 'bg-[#161c2c] border-amber-400/50 hover:border-amber-400/75'
+                        : 'bg-[#0b0e17] border-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${
+                              enabled ? 'text-amber-400' : 'text-zinc-500'
+                            }`}
+                          />
+                          <span
+                            className={`text-xs font-bold truncate ${
+                              enabled ? 'text-white' : 'text-zinc-300'
+                            }`}
+                          >
+                            {label}
+                          </span>
+                        </div>
+                        <span
+                          className={`w-7 h-4 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                            enabled ? 'bg-amber-400 justify-end' : 'bg-zinc-700 justify-start'
+                          }`}
+                        >
+                          <span className="w-3 h-3 rounded-full bg-zinc-950 block" />
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-snug text-zinc-400">{desc}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : activeTab === 'about' ? (
           <div className="space-y-4">
             <div className="p-5 rounded-xl bg-[#090c14] border border-white/10 space-y-4">
               <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
@@ -312,6 +521,13 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
                       </button>
                     ))}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('rendering')}
+                    className="text-xs font-medium text-amber-300 hover:text-amber-200 underline underline-offset-4 cursor-pointer pt-1"
+                  >
+                    Customize all 12 rendering effects ({enabledFxCount} active)
+                  </button>
                 </div>
               </div>
 

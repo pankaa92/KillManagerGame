@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GameEngine } from './game/GameEngine';
-import { GameSettings, GraphicsQuality, HUDState, MISSIONS } from './game/types';
+import {
+  GameSettings,
+  GraphicsQuality,
+  HUDState,
+  MISSIONS,
+  RENDER_FEATURE_PRESETS,
+} from './game/types';
 import { MainMenu } from './components/MainMenu';
 import { GameHUD } from './components/GameHUD';
 import { CutsceneOverlay } from './components/CutsceneOverlay';
@@ -103,6 +109,7 @@ export default function App() {
     viewMode: 'fps',
     cameraDistance: 4.8,
     graphicsQuality: 'high',
+    renderFeatures: { ...RENDER_FEATURE_PRESETS.high },
     weather: 'drizzle',
     timeOfDay: 'night',
     autoCycleTime: false,
@@ -132,7 +139,11 @@ export default function App() {
               setHud(nextHud);
             },
             (recommended: GraphicsQuality) => {
-              setSettings((prev) => ({ ...prev, graphicsQuality: recommended }));
+              setSettings((prev) => ({
+                ...prev,
+                graphicsQuality: recommended,
+                renderFeatures: { ...RENDER_FEATURE_PRESETS[recommended] },
+              }));
             },
           );
           engineRef.current = engine;
@@ -152,7 +163,13 @@ export default function App() {
   }, []);
 
   const handleUpdateSettings = (partial: Partial<GameSettings>) => {
-    setSettings((prev) => ({ ...prev, ...partial }));
+    setSettings((prev) => {
+      const next: GameSettings = { ...prev, ...partial };
+      if (partial.graphicsQuality && !partial.renderFeatures) {
+        next.renderFeatures = { ...RENDER_FEATURE_PRESETS[partial.graphicsQuality] };
+      }
+      return next;
+    });
     engineRef.current?.updateSettings(partial);
   };
 
